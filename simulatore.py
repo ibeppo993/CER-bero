@@ -169,7 +169,8 @@ class Arena:
     async def _gioca(self, ws) -> None:
         token = json.loads(await ws.recv())["token"]
         s = self.stati.setdefault(token, {"turno": 0, "accettate": 0, "respinte": 0, "saltati": 0, "di_fila": 0,
-                                          "connessioni": 0, "ms": [], "nonce": set(), "errori": []})
+                                          "connessioni": 0, "ms": [], "nonce": set(), "errori": [],
+                                          "chiamate_llm": 0})
         s["connessioni"] += 1
         limiti = self.inizio["limits"]
         await ws.send(json.dumps({"type": "welcome"}))
@@ -189,6 +190,7 @@ class Arena:
                 s["errori"].append(f"turno {i}: nessuna risposta")
             else:
                 s["ms"].append((time.perf_counter() - partenza) * 1000)
+                s["chiamate_llm"] += (risposta.get("usage") or {}).get("calls", 0)
                 errori = controlla(risposta, self.turni[i], limiti)
                 if risposta.get("nonce") in s["nonce"]:
                     errori.append("nonce ripetuto")
@@ -210,11 +212,11 @@ class Arena:
         await ws.send(json.dumps({"type": "match_end"}))
 
 
-async def gioca(arena: Arena, agenti: int = 1) -> list[dict]:
+async def gioca(arena: Arena, agenti: int = 1, crea=Agente) -> list[dict]:
     """Collega ``agenti`` copie del nostro agente e ritorna lo stato finale di ciascuna."""
     async with websockets.serve(arena.gestisci, "127.0.0.1", 0, max_size=None) as server:
         url = f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}"
-        clienti = [collega(Agente(), url, f"sim-{n}") for n in range(agenti)]
+        clienti = [collega(crea(), url, f"sim-{n}") for n in range(agenti)]
         limite = 30 + len(arena.turni) * arena.scadenza
         try:
             await asyncio.wait_for(asyncio.gather(*(c.arun(c.decide) for c in clienti)), limite)

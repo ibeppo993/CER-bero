@@ -2,3 +2,5 @@ websockets>=12
 httpx>=0.27
 # solo per esempio_adk.py
 # google-adk
+# solo per profili.py (note dei candidati con Gemini)
+# google-genai

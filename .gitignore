@@ -1,3 +1,10 @@
 __pycache__/
 .env
 registrazioni/
+# chiavi Google: meglio tenerle fuori dalla cartella del repo
+*service-account*.json
+*credentials*.json
+chiave*.json
+*.key.json
+.DS_Store
+.idea/
