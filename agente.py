@@ -64,6 +64,21 @@ QUOTA_SOCIALE_MAX = 0.18         # target quando la cassa netta è comoda
 RISERVA_SOCIALE_EUR = 2500.0     # oltre questa cassa netta la quota sociale cresce verso QUOTA_SOCIALE_MAX
 FASCIA_SOCIALE_EUR = 3000.0      # ampiezza della rampa da QUOTA_SOCIALE a QUOTA_SOCIALE_MAX
 FINE_OFFERTE = 0.85              # niente offerte nell'ultima parte dell'anno
+RISERVA_CAMPAGNE_EUR = 1500.0    # sotto questa cassa netta non si fanno campagne
+QUOTA_CASSA_CAMPAGNE = 0.12      # frazione della cassa sopra RISERVA_EUR impegnabile in campagne
+FINE_CAMPAGNE = 0.85             # niente campagne nell'ultima parte dell'anno
+PUNTATA_TETTO = 4.5              # tetto interno di autoregolazione della puntata (€/contatto)
+PASSO_PUNTATA_SU = 0.5           # rialzo se si vincono meno del 60% dei contatti disponibili
+PASSO_PUNTATA_GIU = 0.25         # ribasso verso la base se si vince oltre il 90%
+PUNTATA_BASE = {
+    "famiglia_consumatrice": 2.2,
+    "famiglia_prosumer": 2.6,
+    "pmi_consumatrice": 3.0,
+    "pmi_prosumer": 2.8,
+    "piccola_industria": 3.5,
+    "produttore_immissione_totale": 3.0,
+}
+TIPI_IMPRESA = ("pmi_consumatrice", "pmi_prosumer", "piccola_industria")
 RESA_KWH_KWP = 1108              # produzione annua per kWp, dalla curva di addestramento
 QUOTA_IMMESSA_PROSUMER = 0.6     # parte della produzione che un prosumer non consuma (stima)
 GIORNI_TURNO = 25                # se manca il numero di turni della manche
@@ -160,8 +175,30 @@ def valida(decisione: dict, obs: dict) -> list[str]:
                 errori.append("campi offerta errati")
             controlla(o.get("bonus_eur"), numero(limiti.get("bonus_max_eur")), "bonus_eur")
 
-    if decisione.get("campagne") != []:
-        errori.append("campagne non ancora gestite")
+    campagne = decisione.get("campagne")
+    if not isinstance(campagne, list):
+        errori.append("campagne non valida")
+    elif campagne:
+        tipi_ammessi = {t for t in _lista(limiti.get("tipi_candidato")) if isinstance(t, str)}
+        max_cont = numero(limiti.get("max_contatti"), -1.0)
+        p_min = numero(limiti.get("puntata_min_eur"), math.inf)
+        p_max = numero(limiti.get("puntata_max_eur"), -math.inf)
+        if any(not isinstance(c, dict) for c in campagne):
+            errori.append("campi campagna errati")
+        else:
+            tipi = [c.get("tipo") for c in campagne]
+            if any(not isinstance(t, str) for t in tipi) or len(tipi) != len(set(tipi)) or not set(tipi) <= tipi_ammessi:
+                errori.append("tipo campagna duplicato o sconosciuto")
+            for c in campagne:
+                if set(c) != {"tipo", "contatti", "puntata_eur"}:
+                    errori.append("campi campagna errati")
+                cont = c.get("contatti")
+                if isinstance(cont, bool) or not isinstance(cont, int) or not 1 <= cont <= max_cont:
+                    errori.append("contatti fuori intervallo")
+                punt = c.get("puntata_eur")
+                if (isinstance(punt, bool) or not isinstance(punt, (int, float))
+                        or not math.isfinite(punt) or not p_min <= punt <= p_max):
+                    errori.append("puntata_eur fuori intervallo")
     controlla(decisione.get("sociale_eur"), math.inf, "sociale_eur")
     return errori
 
@@ -204,6 +241,18 @@ def righe_pulite(membro: dict) -> list[tuple[str, float, float]]:
 def prelievo_diurno(membri: list) -> float:
     """kWh prelevati fra le 8 e le 16 nel turno precedente."""
     return sum(prelevata for m in membri for ora, _, prelevata in righe_pulite(m) if fascia(ora) in (2, 3))
+
+
+def energia_turno(membri: list) -> tuple[float, float, float]:
+    """(immessa, prelevata, condivisa) del turno precedente; la condivisa è il minimo ora per ora."""
+    ore: dict[str, list[float]] = {}
+    for m in membri:
+        for ora, immessa, prelevata in righe_pulite(m):
+            totale = ore.setdefault(ora, [0.0, 0.0])
+            totale[0] += immessa
+            totale[1] += prelevata
+    return (sum(v[0] for v in ore.values()), sum(v[1] for v in ore.values()),
+            sum(min(v) for v in ore.values()))
 
 
 def immissione_annua(tipo: str, kwp) -> float:
@@ -271,6 +320,7 @@ class Agente:
         self._speso = 0.0  # premi e permanenza della manche, stimati sulle serie orarie
         self._proposti: dict[str, float] = {}  # bonus in attesa di esito
         self._rifiuti: dict[str, int] = {}
+        self._puntate: dict[str, float] = {}  # tipo -> puntata corrente per le campagne
         self.respinta = False  # l'ultimo ack era negativo: il turno dopo si va sul minimo
         self._ultima: tuple = (None, None)  # ultimo turno deciso e sua decisione
         self.limiti_manche: dict = {}  # da match_start: alcuni limiti (permanenza) stanno solo lì
@@ -326,6 +376,7 @@ class Agente:
             self._offerte_imprese, self._accettati_imprese = {}, 0.0
             self._accettati, self._proposti, self._rifiuti = 0.0, {}, {}
             self._speso = 0.0
+            self._puntate = {}
         # contano solo i bonus accettati: quelli rifiutati non consumano il budget
         for esito in _lista(_dict(cer.get("last_tick")).get("offerte")):
             cid = _dict(esito).get("candidate_id")
@@ -339,6 +390,20 @@ class Agente:
                     self._accettati += bonus
                 elif esito.get("esito") == "rifiutata":
                     self._rifiuti[cid] = self._rifiuti.get(cid, 0) + 1
+        # autoregolazione puntate campagne in base al tasso di contatti vinti nel turno precedente
+        for esito in _lista(_dict(cer.get("last_tick")).get("campagne")):
+            esito_d = _dict(esito)
+            tipo = esito_d.get("tipo")
+            if not isinstance(tipo, str) or tipo not in PUNTATA_BASE:
+                continue
+            pool = numero(esito_d.get("contatti_effettivi"), numero(esito_d.get("chiesti")))
+            mostrati = numero(esito_d.get("mostrati"))
+            attuale = self._puntate.get(tipo, PUNTATA_BASE[tipo])
+            if pool > 0:
+                if mostrati / pool < 0.6:
+                    self._puntate[tipo] = min(attuale + PASSO_PUNTATA_SU, PUNTATA_TETTO)
+                elif mostrati / pool > 0.9 and mostrati >= 5:
+                    self._puntate[tipo] = max(attuale - PASSO_PUNTATA_GIU, PUNTATA_BASE[tipo])
 
         parametri = self.stratega.parametri(obs, self._speso) if self.stratega else stratega.DEFAULT_PARAMETRI
         fido = FIDO_DEFAULT_EUR if limiti.get("fido_eur") is None else numero(limiti.get("fido_eur"))
@@ -350,6 +415,8 @@ class Agente:
             d["permanenza"] = {k: 0.0 for k in CHIAVI_PERMANENZA}
         if netto > RISERVA_EUR and not (turni and turno >= FINE_OFFERTE * turni):
             d["offerte"] = self._offerte(obs, netto, incentivo, parametri)
+        if netto > RISERVA_CAMPAGNE_EUR and not (turni and turno >= FINE_CAMPAGNE * turni):
+            d["campagne"] = self._campagne(obs, d, netto)
 
         progressione = min(1.0, max(0.0, (netto - RISERVA_SOCIALE_EUR) / FASCIA_SOCIALE_EUR))
         quota_soc = parametri["quota_sociale_min"] + (
@@ -542,6 +609,82 @@ class Agente:
             scelte.append({"candidate_id": cid, "bonus_eur": bonus})
         return scelte
 
+    def _campagne(self, obs: dict, d: dict, netto: float) -> list[dict]:
+        """Campagne mirate per fase dell'anno e bilancio energetico, con puntata adattiva e tetto di budget."""
+        limiti = _dict(obs.get("limits"))
+        cer = _dict(obs.get("cer"))
+        max_cont_raw = limiti.get("max_contatti")
+        p_min_raw = limiti.get("puntata_min_eur")
+        p_max_raw = limiti.get("puntata_max_eur")
+        if (any(isinstance(x, bool) or not isinstance(x, (int, float)) for x in (max_cont_raw, p_min_raw, p_max_raw))
+                or not all(math.isfinite(float(x)) for x in (max_cont_raw, p_min_raw, p_max_raw))):
+            return []
+        max_cont = int(max_cont_raw)
+        p_min, p_max = float(p_min_raw), float(p_max_raw)
+        tipi_ammessi = {t for t in _lista(limiti.get("tipi_candidato")) if isinstance(t, str)}
+        if max_cont < 1 or p_min < 0 or p_max <= 0 or p_min > p_max or not tipi_ammessi:
+            return []
+
+        membri = [m for m in _lista(cer.get("members")) if isinstance(m, dict)]
+        immessa, prelevata, condivisa = energia_turno(membri)
+        diurno = prelievo_diurno(membri) * 365 / giorni_turno(obs)
+        prodotta = sum(immissione_annua(m.get("type"), m.get("kwp")) for m in membri
+                       if m.get("type") in PRODUTTORI)
+        senza_dati = immessa == 0.0 and prelevata == 0.0
+        surplus_solare = not senza_dati and (condivisa < 0.80 * immessa or prodotta > 1.05 * diurno)
+        manca_produzione = (not senza_dati and not surplus_solare
+                            and condivisa < 0.80 * prelevata and diurno > 1.15 * prodotta)
+
+        turni = numero(obs.get("n_ticks"))
+        frazione = (numero(obs.get("tick")) / turni) if turni > 0 else 0.0
+        if frazione < 0.20:
+            if surplus_solare:
+                piano = [("pmi_consumatrice", 50), ("piccola_industria", 15), ("famiglia_consumatrice", 80)]
+            else:
+                piano = [("pmi_consumatrice", 40), ("famiglia_consumatrice", 70), ("famiglia_prosumer", 35)]
+        elif frazione < 0.75:
+            if manca_produzione:
+                piano = [("famiglia_prosumer", 50), ("pmi_prosumer", 25),
+                         ("produttore_immissione_totale", 25), ("famiglia_consumatrice", 30)]
+            else:
+                piano = [("pmi_consumatrice", 60), ("piccola_industria", 20), ("famiglia_consumatrice", 90)]
+        elif frazione < FINE_CAMPAGNE:
+            if manca_produzione:
+                piano = [("famiglia_prosumer", 25)]
+            elif surplus_solare:
+                piano = [("pmi_consumatrice", 25), ("famiglia_consumatrice", 40)]
+            else:
+                piano = []
+        else:
+            piano = []
+
+        listino_imp = _dict(_dict(d.get("listino")).get("impresa"))
+        paga_imprese = (numero(_dict(d.get("permanenza")).get("impresa_eur_mese")) > 0
+                        and (numero(limiti.get("listino_max_eur_kwh")) <= 0
+                             or any(x > 0 for v in VERSI for x in _lista(listino_imp.get(v)))))
+
+        proposte = []
+        for tipo, cont in piano:
+            if tipo not in tipi_ammessi:
+                continue
+            if tipo in TIPI_IMPRESA and not paga_imprese:
+                continue
+            grezza = self._puntate.get(tipo, PUNTATA_BASE.get(tipo, p_min))
+            puntata = min(max(round(min(max(grezza, p_min), p_max), 2), p_min), p_max)
+            n = min(int(cont), max_cont)
+            if n >= 1:
+                proposte.append((tipo, n, puntata))
+
+        budget = QUOTA_CASSA_CAMPAGNE * max(netto - RISERVA_EUR, 0.0)
+        totale = sum(n * p for _, n, p in proposte)
+        scala = min(1.0, budget / totale) if totale > 0 else 0.0
+        campagne = []
+        for tipo, n, puntata in proposte:
+            scalati = int(math.floor(n * scala))
+            if scalati >= 1:
+                campagne.append({"tipo": tipo, "contatti": scalati, "puntata_eur": puntata})
+        return campagne
+
 
 class Client(ArenaClient):
     """SDK invariato, con una pausa dopo una chiusura pulita per non riconnettersi a raffica (D-01)."""
@@ -629,8 +772,8 @@ class Registratore:
         self.ms_decide.append(ms)
         self.scrivi("decisione", {"tick": turno, "decisione": decisione, "ms": round(ms, 2)},
                     f">>> DECISIONE turno {turno} (calcolata in {ms:.2f} ms)")
-        log.info("turno %s | decisione: %d offerte, sociale %.2f€, %.2f ms",
-                 turno, len(decisione["offerte"]), decisione["sociale_eur"], ms)
+        log.info("turno %s | decisione: %d offerte, %d campagne, sociale %.2f€, %.2f ms",
+                 turno, len(decisione["offerte"]), len(decisione["campagne"]), decisione["sociale_eur"], ms)
 
     def ack(self, ack: dict) -> None:
         try:
@@ -714,6 +857,8 @@ def collega(agente: Agente, url: str, token: str, registro: Registratore | None 
     def evento(msg: dict) -> None:
         if msg.get("type") == "match_start":
             agente.limiti_manche = _dict(msg.get("limits"))
+            if isinstance(msg.get("tipi_candidato"), list) and "tipi_candidato" not in agente.limiti_manche:
+                agente.limiti_manche = {**agente.limiti_manche, "tipi_candidato": msg["tipi_candidato"]}
             agente.respinta = False
         if registro:
             registro.messaggio(msg)
