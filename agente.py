@@ -750,6 +750,11 @@ def collega(agente: Agente, url: str, token: str, registro: Registratore | None 
                 ingresso, uscita, chiamate = agente.profilatore.consumo()
                 if chiamate:
                     client.add_usage(ingresso, uscita, chiamate, agente.profilatore.modello)
+                    voce = {"tick": _dict(obs).get("tick"), "input_tokens": ingresso, "output_tokens": uscita,
+                            "calls": chiamate, "model": agente.profilatore.modello}
+                    log.info("token dichiarati | ingresso %d uscita %d chiamate %d", ingresso, uscita, chiamate)
+                    if registro:
+                        registro.scrivi("token", voce, ">>> TOKEN dichiarati con la prossima decisione")
             except Exception as e:  # noqa: BLE001
                 log.warning("token non dichiarati: %r", e)
         if registro:

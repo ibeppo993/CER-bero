@@ -2,6 +2,7 @@
 import copy
 import logging
 import unittest
+from unittest import mock
 
 from agente import Agente, collega, righe_pulite, ripiego, valida
 
@@ -205,6 +206,15 @@ class TestDecide(unittest.TestCase):
         obs["cer"]["year_to_date"]["pagato_imprese"] = 1000
         obs["cer"]["last_tick"] = {"offerte": [{"candidate_id": "pmi", "esito": "accettata"}]}
         self.assertEqual(a.decide(obs)["offerte"], [])  # 1000 + 120 + 120 supera il tetto
+
+    def test_i_token_sono_dichiarati_e_registrati(self):
+        profilatore = mock.Mock(modello="m")
+        profilatore.consumo.return_value, profilatore.etichetta.return_value = (7, 3, 1), "sconosciuto"
+        registro = mock.Mock()
+        client = collega(Agente(profilatore), "http://127.0.0.1:1", "cer_finto", registro)
+        client.decide(OBS)
+        self.assertEqual(client._usage, {"input_tokens": 7, "output_tokens": 3, "calls": 1, "model": "m"})
+        self.assertIn(mock.call("token", mock.ANY, mock.ANY), registro.scrivi.call_args_list)
 
     def test_con_cassa_bassa_il_fondo_sociale_resta_al_minimo(self):
         obs = con(cer={"cash_cents": 50_000, "year_to_date": {"incentivo_maturato": 1000, "sociale": 0}})
