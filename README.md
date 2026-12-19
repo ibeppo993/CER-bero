@@ -73,8 +73,10 @@ Scenari e limiti in [docs/simulatore.md](docs/simulatore.md).
 |---|---|
 | `agente.py` | Il nostro agente: strategia, controllo delle regole, registro |
 | `profili.py` | Profilo orario dei candidati con Gemini |
+| `rigioca.py` | Confronto di spesa fra strategia attuale e partite registrate |
+| `redteam.py` | Testi ostili generati con Gemini per il simulatore |
 | `simulatore.py` | Arena locale e scenari di prova |
-| `test_agente.py`, `test_profili.py`, `test_simulatore.py` | Test |
+| `test_*.py` | Test |
 | `arena_client.py` | SDK degli organizzatori, non modificato |
 | [docs/](docs/README.md) | Strategia, risultati, decisioni, regolamento |
 
