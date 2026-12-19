@@ -4,6 +4,9 @@ import copy
 import logging
 import threading
 import unittest
+from unittest import mock
+
+import profili
 
 import simulatore
 from agente import Agente
@@ -113,6 +116,14 @@ class TestProfili(unittest.TestCase):
         obs["market"]["candidates"][0]["nota"], obs["market"]["candidates"][1]["nota"] = "Sempre in casa.", "Fuori casa fino a tardi."
         con = Agente(p).decide(obs)["offerte"]
         self.assertEqual((con[0]["candidate_id"], con[0]["bonus_eur"]), (a["id"], senza[0]["bonus_eur"]))
+
+
+class TestSegreti(unittest.TestCase):
+    def test_gli_errori_non_mostrano_le_chiavi(self):
+        with mock.patch.dict("os.environ", {"GOOGLE_APPLICATION_CREDENTIALS": "segreto-finto"}):
+            testo = profili.senza_segreti(OSError("File segreto-finto was not found."))
+        self.assertNotIn("segreto-finto", testo)
+        self.assertIn("***", testo)
 
 
 if __name__ == "__main__":

@@ -40,6 +40,15 @@ sconosciuto: il testo non dice quando consuma."""
 Classificatore = Callable[[str], "tuple[str, int, int]"]  # etichetta, token in ingresso, token in uscita
 
 
+def senza_segreti(errore: Exception) -> str:
+    """Il testo dell'errore senza i valori delle variabili di Google: può contenere una chiave."""
+    testo = repr(errore)
+    for nome in ("GOOGLE_API_KEY", "GOOGLE_APPLICATION_CREDENTIALS"):
+        if valore := os.environ.get(nome, "").strip():
+            testo = testo.replace(valore, "***")
+    return testo
+
+
 class Profilatore:
     def __init__(self, classifica: Classificatore | None, modello: str = MODELLO) -> None:
         self._classifica = classifica
@@ -74,7 +83,7 @@ class Profilatore:
         try:
             risposta, ingresso, uscita = self._classifica(nota)
         except Exception as e:  # noqa: BLE001  (rete, quota, credenziali: si riprova a un turno successivo)
-            log.warning("classificazione non riuscita: %r", e)
+            log.warning("classificazione non riuscita: %s", senza_segreti(e))
             with self._blocco:
                 self._in_corso.discard(nota)
                 self._errori += 1
@@ -124,7 +133,7 @@ def da_ambiente() -> Profilatore | None:
     try:
         return Profilatore(gemini(modello), modello)
     except Exception as e:  # noqa: BLE001
-        log.warning("Gemini non disponibile (%r): si gioca senza profili", e)
+        log.warning("Gemini non disponibile (%s): si gioca senza profili", senza_segreti(e))
         return None
 
 
@@ -146,7 +155,7 @@ def prova(percorso: str) -> None:
             print(f"{etichetta:12} {nota}")
         except Exception as e:  # noqa: BLE001
             errori += 1
-            print(f"ERRORE       {e!r}")
+            print(f"ERRORE       {senza_segreti(e)}")
             if errori >= ERRORI_MASSIMI:
                 break
     print(f"modello {modello}: token {ingresso} in ingresso, {uscita} in uscita, errori {errori}")
