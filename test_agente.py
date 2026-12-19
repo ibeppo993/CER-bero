@@ -300,5 +300,126 @@ class TestDecide(unittest.TestCase):
         self.assertEqual(ripiego(obs)["permanenza"]["non_impresa_eur_mese"], 1.0)
 
 
+class TestCampagne(unittest.TestCase):
+    LIMITI_CAMP = {
+        "listino_max_eur_kwh": 0.3,
+        "permanenza_max_eur_mese": 5,
+        "bonus_max_eur": 100,
+        "max_offerte": 5,
+        "max_contatti": 500,
+        "puntata_min_eur": 1.0,
+        "puntata_max_eur": 6.0,
+        "tipi_candidato": [
+            "famiglia_consumatrice", "famiglia_prosumer", "pmi_consumatrice",
+            "pmi_prosumer", "piccola_industria", "produttore_immissione_totale",
+        ],
+    }
+
+    def obs_camp(self, tick=0, n_ticks=25, cash_cents=500_000, members=None, ytd=None, last_tick=None):
+        obs = con(tick=tick, n_ticks=n_ticks, limits=copy.deepcopy(self.LIMITI_CAMP))
+        obs["cer"].update(
+            cash_cents=cash_cents,
+            debt_cents=0,
+            members=[] if members is None else members,
+            year_to_date={"incentivo_maturato": 4000, "sociale": 0, "pagato_imprese": 0} if ytd is None else ytd,
+            last_tick={} if last_tick is None else last_tick,
+        )
+        return obs
+
+    def test_avvio_turno_zero_e_budget(self):
+        obs = self.obs_camp(tick=0, cash_cents=500_000)
+        d = Agente().decide(obs)
+        self.assertEqual(valida(d, obs), [], d)
+        tipi = {c["tipo"] for c in d["campagne"]}
+        self.assertEqual(tipi, {"pmi_consumatrice", "famiglia_consumatrice", "famiglia_prosumer"})
+        spesa = sum(c["contatti"] * c["puntata_eur"] for c in d["campagne"])
+        self.assertLessEqual(spesa, 0.12 * (5000.0 - 1000.0) + 1e-6)
+
+    def test_surplus_solare_solo_consumatori(self):
+        membro = {"category": "non_impresa", "type": "produttore_immissione_totale", "kwp": 100,
+                  "last_tick_kwh": {"serie": [[12, 500, 50, "ok"]]}}
+        obs = self.obs_camp(tick=8, members=[membro])
+        d = Agente().decide(obs)
+        self.assertEqual(valida(d, obs), [], d)
+        tipi = {c["tipo"] for c in d["campagne"]}
+        self.assertEqual(tipi, {"pmi_consumatrice", "piccola_industria", "famiglia_consumatrice"})
+        self.assertNotIn("produttore_immissione_totale", tipi)
+
+    def test_manca_produzione_cerca_prosumer_e_produttori(self):
+        membro = {"category": "non_impresa", "type": "famiglia_consumatrice", "kwp": 0,
+                  "last_tick_kwh": {"serie": [[12, 10, 1000, "ok"]]}}
+        obs = self.obs_camp(tick=8, members=[membro])
+        d = Agente().decide(obs)
+        self.assertEqual(valida(d, obs), [], d)
+        tipi = {c["tipo"] for c in d["campagne"]}
+        self.assertIn("famiglia_prosumer", tipi)
+        self.assertIn("produttore_immissione_totale", tipi)
+        self.assertIn("pmi_prosumer", tipi)
+
+    def test_imprese_escluse_quando_tetto_esaurito(self):
+        membro = {"category": "impresa", "type": "pmi_consumatrice", "kwp": 0,
+                  "last_tick_kwh": {"serie": [[12, 100, 10, "ok"]]}}
+        ytd = {"incentivo_maturato": 1000, "sociale": 0, "pagato_imprese": 5000}
+        obs = self.obs_camp(tick=8, members=[membro], ytd=ytd)
+        d = Agente().decide(obs)
+        self.assertEqual(valida(d, obs), [], d)
+        self.assertEqual(d["permanenza"]["impresa_eur_mese"], 0.0)
+        tipi = {c["tipo"] for c in d["campagne"]}
+        self.assertEqual(tipi, {"famiglia_consumatrice"})
+
+    def test_stop_sotto_riserva_e_fine_anno(self):
+        bassa = self.obs_camp(tick=5, cash_cents=150_000)
+        fine = self.obs_camp(tick=22, n_ticks=25, cash_cents=500_000)
+        self.assertEqual(Agente().decide(bassa)["campagne"], [])
+        self.assertEqual(Agente().decide(fine)["campagne"], [])
+
+    def test_autoregolazione_puntata_su_last_tick(self):
+        a = Agente()
+        obs0 = self.obs_camp(tick=0)
+        d0 = a.decide(obs0)
+        p0 = {c["tipo"]: c["puntata_eur"] for c in d0["campagne"]}
+        self.assertEqual(p0["pmi_consumatrice"], 3.0)
+        # Basso tasso di vittoria -> +0.5 EUR
+        obs1 = self.obs_camp(tick=1, last_tick={"campagne": [
+            {"tipo": "pmi_consumatrice", "chiesti": 40, "contatti_effettivi": 20, "mostrati": 5},
+        ]})
+        p1 = {c["tipo"]: c["puntata_eur"] for c in a.decide(obs1)["campagne"]}
+        self.assertEqual(p1["pmi_consumatrice"], 3.5)
+        # Alto tasso di vittoria -> -0.25 EUR (fino alla base)
+        obs2 = self.obs_camp(tick=2, last_tick={"campagne": [
+            {"tipo": "pmi_consumatrice", "chiesti": 40, "contatti_effettivi": 20, "mostrati": 19},
+        ]})
+        p2 = {c["tipo"]: c["puntata_eur"] for c in a.decide(obs2)["campagne"]}
+        self.assertEqual(p2["pmi_consumatrice"], 3.25)
+
+    def test_valida_campagne_malformate(self):
+        obs = self.obs_camp(tick=0)
+        base = ripiego(obs)
+        valide = [{"tipo": "famiglia_consumatrice", "contatti": 10, "puntata_eur": 2.0}]
+        self.assertEqual(valida({**base, "campagne": valide}, obs), [])
+        malformate = [
+            "non-lista",
+            [None],
+            [{"tipo": "famiglia_consumatrice", "contatti": 10, "puntata_eur": 2.0, "extra": 1}],
+            [{"tipo": "famiglia_consumatrice", "contatti": 10}],
+            [{"tipo": "sconosciuto", "contatti": 10, "puntata_eur": 2.0}],
+            [
+                {"tipo": "famiglia_consumatrice", "contatti": 10, "puntata_eur": 2.0},
+                {"tipo": "famiglia_consumatrice", "contatti": 5, "puntata_eur": 2.5},
+            ],
+            [{"tipo": "famiglia_consumatrice", "contatti": 0, "puntata_eur": 2.0}],
+            [{"tipo": "famiglia_consumatrice", "contatti": True, "puntata_eur": 2.0}],
+            [{"tipo": "famiglia_consumatrice", "contatti": 501, "puntata_eur": 2.0}],
+            [{"tipo": "famiglia_consumatrice", "contatti": 10.5, "puntata_eur": 2.0}],
+            [{"tipo": "famiglia_consumatrice", "contatti": 10, "puntata_eur": 0.5}],
+            [{"tipo": "famiglia_consumatrice", "contatti": 10, "puntata_eur": 7.0}],
+            [{"tipo": "famiglia_consumatrice", "contatti": 10, "puntata_eur": True}],
+            [{"tipo": "famiglia_consumatrice", "contatti": 10, "puntata_eur": float("nan")}],
+        ]
+        for camp in malformate:
+            with self.subTest(camp=camp):
+                self.assertNotEqual(valida({**base, "campagne": camp}, obs), [])
+
+
 if __name__ == "__main__":
     unittest.main()

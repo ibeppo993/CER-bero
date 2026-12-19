@@ -16,7 +16,7 @@ Ogni valore numerico è una **stima** da tarare: l'economia dell'Arena non è pu
 | Offerte | Bilancio sull'anno: immissione stimata dalla taglia degli impianti contro consumi diurni. Se mancano impianti, produttori di taglia compatibile; altrimenti consumatori, con lieve priorità a candidati liberi (`cer_attuale: null`) e con batteria |
 | Bonus | Per tipo di candidato, cresce dopo ogni rifiuto fino a un massimo |
 | Fondo sociale | Dinamico: dal `9%` al `18%` dell'incentivo maturato al crescere della cassa netta sopra `2.500 €`, versato a ogni turno |
-| Campagne | Non usate |
+| Campagne | Mirate per fase dell'anno e bilancio energetico (solo consumatori in surplus solare, prosumer/produttori se manca produzione; imprese solo se pagate), stop oltre l'85% dell'anno o sotto `1.500 €`, budget al `12%` sopra la riserva e puntata autoregolata su `last_tick.campagne` |
 | Profili (opzionale) | Orchestrati tramite Google ADK (`Agent` + `InMemoryRunner`): `gemini-decision-2` (adapter `BaseLlm`, 0 output token + difesa semantica anti-injection) con ripiego automatico su `gemini-3.5-flash-lite` Vertex AI (`thinking_budget=0`). Riordina i candidati solo *dentro* ciascun tipo di consumatore, senza cambiare spesa. Vedi `profili.py` |
 | Stratega (opzionale) | Supervisore asincrono Google ADK (`Agent` + `output_schema`) su soli KPI numerici (zero stringhe libere dell'Arena): `gemini-helium` con ripiego automatico su `gemini-3.5-flash` Vertex AI. Aggiorna ogni 3 turni poche quote dentro intervalli rigidi. Vedi `stratega.py` |
 
