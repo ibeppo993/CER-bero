@@ -49,8 +49,9 @@ FINE_OFFERTE = 0.85              # niente offerte nell'ultima parte dell'anno
 RESA_KWH_KWP = 1108            # produzione annua per kWp, dalla curva di addestramento
 GIORNI_TURNO = 25                # se il calendario non arriva
 
-CONSUMATORI = ("famiglia_consumatrice", "pmi_consumatrice")
-PRODUTTORI = ("famiglia_prosumer", "pmi_prosumer", "produttore_immissione_totale", "piccola_industria")
+# la piccola industria ha anche fotovoltaico, ma nella prova consumava molto più di quanto producesse
+CONSUMATORI = ("famiglia_consumatrice", "pmi_consumatrice", "piccola_industria")
+PRODUTTORI = ("famiglia_prosumer", "pmi_prosumer", "produttore_immissione_totale")
 
 
 def numero(x, default: float = 0.0) -> float:
@@ -184,6 +185,16 @@ def energia_membri(membri: list) -> tuple[float, float, float]:
             sum(min(v) for v in ore.values()))
 
 
+def scoperto_diurno(membri: list) -> float:
+    """kWh prelevati e non coperti fra le 8 e le 16: ciò che un impianto fotovoltaico in più può condividere."""
+    ore: dict[str, float] = {}
+    for m in membri:
+        for ora, immessa, prelevata in righe_pulite(m):
+            if fascia(ora) in (2, 3):
+                ore[ora] = ore.get(ora, 0.0) + prelevata - immessa
+    return sum(max(v, 0.0) for v in ore.values())
+
+
 def fascia(ora: str) -> int | None:
     """Fascia da 4 ore di una riga della serie, contata dall'inizio del turno (mezzanotte)."""
     return (int(ora) % 24) // 4 if ora.isdigit() and len(ora) < 8 else None
@@ -297,9 +308,10 @@ class Agente:
         turno = int(numero(obs.get("tick")))
         massimo = int(min(MAX_OFFERTE_TURNO, numero(limiti.get("max_offerte"))))
         immessa, prelevata, condivisa = energia_membri(_lista(cer.get("members")))
-        servono_consumatori = immessa == 0 or condivisa < 0.8 * immessa
-        servono_produttori = immessa == 0 or (not servono_consumatori and condivisa < 0.8 * prelevata)
-        mancante = max(prelevata - immessa, 0.0) * 365 / GIORNI_TURNO if immessa else 0.0  # kWh/anno
+        senza_dati = immessa == 0 and prelevata == 0  # primo turno: non si rischia sui produttori
+        servono_consumatori = senza_dati or condivisa < 0.8 * immessa
+        mancante = scoperto_diurno(_lista(cer.get("members"))) * 365 / GIORNI_TURNO  # kWh/anno
+        servono_produttori = not servono_consumatori and condivisa < 0.8 * prelevata and mancante > 0
 
         candidati = {}
         for c in _lista(_dict(obs.get("market")).get("candidates")):
@@ -313,7 +325,7 @@ class Agente:
                 continue
             if tipo in PRODUTTORI:
                 produzione = max(numero(c.get("kwp")), 0.0) * RESA_KWH_KWP
-                if not servono_produttori or (mancante and produzione > 1.2 * mancante) or produzione == 0:
+                if not servono_produttori or produzione == 0 or produzione > 1.2 * mancante:
                     continue
             candidati[cid] = c
 

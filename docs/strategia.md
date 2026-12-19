@@ -7,7 +7,7 @@ Ogni valore numerico è una **stima** da tarare: l'economia dell'Arena non è pu
 | Listino famiglie | Una quota del listino più alto delle altre CER, con un tetto; ridotto se il costo previsto supera quanto ci si può permettere nel turno |
 | Listino imprese | Zero: oltre il tetto i premi alle imprese si restituiscono raddoppiati (regolamento) |
 | Permanenza | Solo famiglie, allineata alle altre CER entro un minimo e un massimo |
-| Offerte | Consumatori se si immette più di quanto si condivide; produttori, di taglia compatibile con il prelievo scoperto, nel caso opposto |
+| Offerte | Consumatori se si immette più di quanto si condivide; produttori, di taglia compatibile con il prelievo scoperto nelle ore di sole, nel caso opposto. Senza dati sui consumi, solo consumatori |
 | Offerte a PMI | Poche per turno e con un limite complessivo sull'incentivo maturato |
 | Fondo sociale | Poco sopra il minimo del 5% dell'incentivo maturato, versato a ogni turno |
 | Campagne | Non usate |

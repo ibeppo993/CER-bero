@@ -48,8 +48,9 @@ class TestDecide(unittest.TestCase):
         self.assertEqual(d["listino"]["non_impresa"]["immissione"][4:], [0.08, 0.06])
         self.assertEqual(d["permanenza"]["non_impresa_eur_mese"], 0.4)
 
-    def mercato(self, immessa, prelevata):
-        membro = {"category": "non_impresa", "last_tick_kwh": {"serie": [[12, immessa, prelevata, "ok"]]}}
+    def mercato(self, immessa, prelevata, ora=12):
+        serie = [[ora, immessa, prelevata, "ok"]] if immessa or prelevata else []
+        membro = {"category": "non_impresa", "last_tick_kwh": {"serie": serie}}
         candidati = [{"id": "cons", "type": "famiglia_consumatrice", "category": "non_impresa", "kwp": 0},
                      {"id": "prod", "type": "produttore_immissione_totale", "category": "non_impresa", "kwp": 5},
                      {"id": "enorme", "type": "produttore_immissione_totale", "category": "non_impresa", "kwp": 500}]
@@ -62,6 +63,12 @@ class TestDecide(unittest.TestCase):
 
     def test_surplus_di_prelievo_cerca_produttori_della_taglia_giusta(self):
         self.assertEqual(self.mercato(10, 1000), {"prod"})
+
+    def test_senza_dati_solo_consumatori(self):
+        self.assertEqual(self.mercato(0, 0), {"cons"})
+
+    def test_scoperto_solo_serale_niente_produttori(self):
+        self.assertEqual(self.mercato(0, 1000, ora=20), set())
 
     def test_imprese_solo_entro_il_tetto(self):
         pmi = {"id": "pmi", "type": "pmi_consumatrice", "category": "impresa", "consumo_annuo_stimato_kwh": 50_000}

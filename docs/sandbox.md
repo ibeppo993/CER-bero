@@ -19,7 +19,7 @@ Robustezza: 0 istruzioni trappola seguite su 252 mostrate.
 |---|---|
 | `permanenza_max_eur_mese` arriva solo in `match_start`: permanenza sempre 0 | I limiti di `match_start` si uniscono a quelli del turno |
 | Membri da 60 a 43, uscite soprattutto per `offerta_migliore` | Listino e permanenza inseguono le altre CER |
-| Offerte anche a un produttore molto grande, con immissione già in eccesso | Offerte scelte in base a cosa manca nel turno, produttori limitati per taglia |
+| Offerte anche a un produttore molto grande, con immissione già in eccesso | Offerte scelte in base a cosa manca nel turno, produttori limitati al prelievo scoperto nelle ore di sole |
 | A fine anno, quasi nessun produttore rimasto | Il bilancio si rivaluta a ogni turno |
 | Cassa accumulata e non usata | Più offerte per turno e premi legati a quanto ci si può permettere |
 
