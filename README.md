@@ -39,14 +39,14 @@ uv run --no-project --with-requirements requirements.txt python agente.py
 | `ARENA_TRANSPORT=rest` | Ripiego se il WebSocket è bloccato |
 | `ARENA_VERIFY_TLS=0` | Solo con certificato interno |
 
-### Profili con Gemini (opzionale)
+### Profili e stratega con Google ADK (opzionale)
 
-Si accende da solo se trova `GOOGLE_API_KEY`, oppure le variabili Vertex AI indicate in [docs/regolamento.md](docs/regolamento.md). Il modello si cambia con `ARENA_MODEL`. Le chiavi stanno in `.env`, che va caricato con `--env-file .env`; il file JSON di un account di servizio va tenuto fuori dalla cartella del repo. Mai in Git.
+Tutte le integrazioni AI (`profili.py`, `stratega.py`, `redteam.py`) passano da **Google ADK** (`Agent` + `InMemoryRunner`). Si accendono da soli se trovano `GOOGLE_API_KEY`/`GEMINI_API_KEY` oppure `GOOGLE_GENAI_USE_VERTEXAI=1` con le variabili Vertex AI indicate in [docs/regolamento.md](docs/regolamento.md). Il modello dei profili si cambia con `ARENA_MODEL` (default `gemini-decision-2` via `BaseLlm` ADK su Decisions API con ripiego su `gemini-3.5-flash-lite` Vertex AI); il supervisore strategico asincrono usa `stratega.py` (default `gemini-helium` con ripiego automatico su `gemini-3.5-flash` Vertex AI, disattivabile con `ARENA_STRATEGA=0`, cambiabile con `ARENA_STRATEGY_MODEL`); `redteam.py` usa `gemini-helium` con ripiego su `gemini-3.5-flash` Vertex AI. Le chiavi stanno in `.env`, che va caricato con `--env-file .env`; il file JSON di un account di servizio va tenuto fuori dalla cartella del repo. Mai in Git.
 
-Prima della gara, per vedere che il modello risponda: `python profili.py registrazioni/<data-ora>.jsonl` (con `google-genai` installato).
+Prima della gara, per vedere che il modello risponda: `python profili.py registrazioni/<data-ora>.jsonl` (con `google-adk` installato).
 
 ```bash
-uv run --env-file .env --no-project --with-requirements requirements.txt --with google-genai python agente.py
+uv run --env-file .env --no-project --with-requirements requirements.txt --with google-adk python agente.py
 ```
 
 Ogni esecuzione scrive in `registrazioni/` (esclusa da Git) un `.txt` leggibile, con messaggi, decisioni, tempi ed errori, e un `.jsonl` per le analisi. Il token è oscurato.
@@ -72,7 +72,8 @@ Scenari e limiti in [docs/simulatore.md](docs/simulatore.md).
 | Percorso | Contenuto |
 |---|---|
 | `agente.py` | Il nostro agente: strategia, controllo delle regole, registro |
-| `profili.py` | Profilo orario dei candidati con Gemini |
+| `profili.py` | Profilo orario e filtro anti-injection sulle note dei candidati (`gemini-decision-2` + ripiego Vertex AI) |
+| `stratega.py` | Supervisore strategico asincrono su soli KPI numerici con clamp rigidi |
 | `rigioca.py` | Confronto di spesa fra strategia attuale e partite registrate |
 | `redteam.py` | Testi ostili generati con Gemini per il simulatore |
 | `simulatore.py` | Arena locale e scenari di prova |
