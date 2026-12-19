@@ -75,7 +75,7 @@ Scenari e limiti in [docs/simulatore.md](docs/simulatore.md).
 | `profili.py` | Profilo orario dei candidati con Gemini |
 | `simulatore.py` | Arena locale e scenari di prova |
 | `test_agente.py`, `test_profili.py`, `test_simulatore.py` | Test |
-| `arena_client.py`, `esempio_base.py`, `esempio_adk.py` | SDK ed esempi degli organizzatori, non modificati |
+| `arena_client.py` | SDK degli organizzatori, non modificato |
 | [docs/](docs/README.md) | Strategia, risultati, decisioni, regolamento |
 
 ## Sicurezza

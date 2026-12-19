@@ -1,4 +1,4 @@
-![EffAI](../assets/effai-logo.png)
+> Testo originale degli organizzatori. Gli esempi citati (`esempio_base.py`, `esempio_adk.py`) non sono in questo repo: stanno in quello pubblicato dagli organizzatori.
 
 # ⚡ CER Arena
 
