@@ -31,7 +31,13 @@ Giocata il 2026-12-19 con le prime correzioni (permanenza, offerte mirate, inseg
 
 5° su 9, punteggio 0,06: economico 0,00, sociale 0,07, incentivo 0,06, soddisfazione 0,20. Nessuna istruzione trappola seguita su 245. Premi di listino 4.686 € contro un acconto di 7.991 €. Partita diversa dalla prima: i punteggi non si confrontano direttamente.
 
-La strategia attuale ([strategia.md](strategia.md)) **non è misurata** contro l'Arena. Nel rigioco delle registrazioni (senza reazioni dei soci) sulla Manche 01 spende in premi quanto la versione giocata; sulla sandbox molto più di allora (698 € di premi).
+## Prova con la strategia attuale (sandbox, 15 turni, 6 CER)
+
+Giocata il 2026-12-19 contro bot. Fonte: report del portale e registrazione locale.
+
+2° su 6, punteggio 1,42: economico 1,94, sociale 1,94, incentivo 0,69, soddisfazione 0,11. Nessuna istruzione trappola seguita su 355. Mondo diverso dalle partite precedenti: confronto indicativo, una sola partita.
+
+Gemini non ha inciso (nessuna nota etichettata per errori 503 e 504 del servizio). L'effetto delle campagne non è isolabile.
 
 ### Classifiche della Manche 01
 

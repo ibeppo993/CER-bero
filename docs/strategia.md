@@ -1,6 +1,6 @@
 # Strategia dell'agente
 
-**Versione non provata in gioco:** nata dall'analisi della Manche 01 (vedi [sandbox.md](sandbox.md)).
+**Provata in una sola sandbox contro bot** (vedi [sandbox.md](sandbox.md)); le modifiche nate dall'analisi della Manche 01 non sono isolabili una per una.
 
 Ogni valore numerico è una **stima** da tarare: l'economia dell'Arena non è pubblica. Intervalli e quote sono le costanti in testa ad `agente.py`.
 
