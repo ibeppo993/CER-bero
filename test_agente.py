@@ -136,35 +136,39 @@ class TestDecide(unittest.TestCase):
         obs["cer"]["year_to_date"]["incentivo_maturato"] = 5000  # ora il tetto basterebbe
         self.assertLessEqual(a.decide(obs)["permanenza"]["impresa_eur_mese"], ridotto)
 
-    def con_energia(self, condivisa, **obs):
-        limiti = dict(OBS["limits"], tipi_candidato=["famiglia_consumatrice", "famiglia_prosumer"],
-                      max_contatti=500, puntata_min_eur=1.0, puntata_max_eur=6.0)
-        return con(limits=limiti, cer={"cash_cents": 500_000, "year_to_date": {
-            "energia_immessa_kwh": 100, "energia_condivisa_kwh": condivisa}}, **dict({"tick": 10}, **obs))
+    TIPI = ["famiglia_consumatrice", "famiglia_prosumer"]
 
-    def test_campagna_verso_le_famiglie_che_servono(self):
-        self.assertEqual(self.controlla(self.con_energia(40))["campagne"],
-                         [{"tipo": "famiglia_consumatrice", "contatti": 10, "puntata_eur": 2.0}])
-        self.assertEqual(self.controlla(self.con_energia(80))["campagne"][0]["tipo"], "famiglia_prosumer")
+    def festa(self, dal="2027-12-20", al="2027-12-31", cassa=500_000, **obs):
+        limiti = dict(OBS["limits"], tipi_candidato=self.TIPI, max_contatti=500, puntata_min_eur=1.0, puntata_max_eur=6.0)
+        return con(limits=limiti, tick_start=dal + "T00:00", tick_end=al + "T23:00",
+                   cer={"cash_cents": cassa, "year_to_date": {}}, **obs)
+
+    def test_nelle_festivita_una_campagna_per_ogni_tipo(self):
+        self.assertEqual(self.controlla(self.festa())["campagne"],
+                         [{"tipo": t, "contatti": 10, "puntata_eur": 2.0} for t in self.TIPI])
+
+    def test_piu_festivita_nel_turno_piu_contatti(self):  # Pasqua 2027 (28 marzo) e 25 aprile
+        d = self.controlla(self.festa("2027-03-27", "2027-04-26"))
+        self.assertEqual([c["contatti"] for c in d["campagne"]], [20, 20])
+
+    def test_senza_festivita_o_con_poca_cassa_niente_campagne(self):
+        for obs in (self.festa("2027-02-01", "2027-02-20"), self.festa(cassa=150_000), con(tick=10)):
+            self.assertEqual(self.controlla(obs)["campagne"], [])
 
     def test_campagne_entro_il_tetto_della_manche(self):
         a = Agente()
-        spesa = sum(c["contatti"] * c["puntata_eur"] for t in range(2, 100)
-                    for c in a.decide(self.con_energia(40, tick=t, n_ticks=200))["campagne"])
-        self.assertEqual(spesa, 300.0)
+        spesa = sum(c["contatti"] * c["puntata_eur"] for t in range(100)
+                    for c in a.decide(self.festa(tick=t))["campagne"])
+        self.assertEqual(spesa, 1200.0)
 
     def test_campagne_spente_dopo_un_rifiuto_e_riaccese_alla_manche_nuova(self):
         a = Agente()
-        self.assertTrue(a.decide(self.con_energia(40))["campagne"])
+        self.assertTrue(a.decide(self.festa(tick=1))["campagne"])
         a.rifiutata()
         a.respinta = False
-        self.assertEqual(a.decide(self.con_energia(40, tick=11))["campagne"], [])
+        self.assertEqual(a.decide(self.festa(tick=2))["campagne"], [])
         a.nuova_manche({})
-        self.assertTrue(a.decide(self.con_energia(40, tick=12, match_id="m2"))["campagne"])
-
-    def test_niente_campagne_a_inizio_o_fine_anno_o_senza_limiti(self):
-        for obs in (self.con_energia(40, tick=1), self.con_energia(40, tick=40), con(tick=10)):
-            self.assertEqual(self.controlla(obs)["campagne"], [])
+        self.assertTrue(a.decide(self.festa(tick=3, match_id="m2"))["campagne"])
 
     def test_all_ultimo_turno_il_fondo_sociale_copre_anche_il_periodo_in_corso(self):
         obs = con(tick=49, market={"candidates": []})

@@ -21,6 +21,7 @@ import logging
 import math
 import os
 import time
+from datetime import date
 from pathlib import Path
 
 import profili
@@ -67,13 +68,13 @@ GIORNI_TURNO = 25                # se manca il numero di turni della manche
 SOLE_MESI = (20.6, 30.7, 97.7, 88.4, 138.4, 140.1, 191.1, 162.6, 112.4, 64.4, 38.3, 23.6)
 GIORNI_MESI = (31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)
 
-# campagne: il costo vero non è documentato, quindi si conta il peggiore (contatti × puntata)
-CAMPAGNA_CONTATTI = 10
+# campagne nelle festività; il costo vero non è documentato, quindi si conta il peggiore (contatti × puntata)
+CAMPAGNA_CONTATTI = 10           # per tipo e per festività
 CAMPAGNA_PUNTATA_EUR = 2.0
-CAMPAGNE_MAX_EUR = 300.0         # in tutta la manche
-CAMPAGNE_QUOTA_ANNO = 0.75       # nessuna campagna nell'ultima parte: un nuovo socio rende poco
+CAMPAGNE_MAX_EUR = 1200.0        # in tutta la manche: 10 festività, 6 tipi, 20 € ciascuno
 CAMPAGNE_RISERVA_EUR = 2000.0    # sotto questa cassa netta niente campagne
-CONDIVISIONE_SOGLIA = 0.55       # condivisa/immessa: sotto, mancano consumi; sopra, mancano impianti
+
+FESTIVITA_FISSE = ((1, 1), (1, 6), (4, 25), (5, 1), (6, 2), (8, 15), (11, 1), (12, 8), (12, 25))  # più Pasqua
 
 # quanto pesa il consumo dichiarato secondo il profilo letto nella nota (stime)
 PESO_PROFILO = {"giorno": 1.3, "continuo": 1.2, "sera": 0.5}
@@ -265,6 +266,28 @@ def sole_per_fascia(obs: dict) -> list[float]:
     return [sum(numero(g[h]) for g in giorni for h in range(da, a)) / len(giorni) for da, a in FASCE_ORARIE]
 
 
+def pasqua(anno: int) -> date:
+    """Domenica di Pasqua nel calendario gregoriano."""
+    a, (b, c) = anno % 19, divmod(anno, 100)
+    h = (19 * a + b - b // 4 - (b - (b + 8) // 25 + 1) // 3 + 15) % 30
+    l = (32 + 2 * (b % 4) + 2 * (c // 4) - h - c % 4) % 7
+    mese, giorno = divmod(h + l - 7 * ((a + 11 * h + 22 * l) // 451) + 114, 31)
+    return date(anno, mese, giorno + 1)
+
+
+def festivita_nel_turno(obs: dict) -> int:
+    """Quante festività italiane cadono fra ``tick_start`` e ``tick_end`` (Pasqua e Natale valgono una)."""
+    try:
+        inizio = date.fromisoformat(str(obs.get("tick_start"))[:10])
+        fine = date.fromisoformat(str(obs.get("tick_end"))[:10])
+    except ValueError:
+        return 0
+    feste = [date(anno, mese, giorno) for anno in range(inizio.year, min(fine.year, inizio.year + 1) + 1)
+             for mese, giorno in FESTIVITA_FISSE]
+    feste += [pasqua(anno) for anno in {inizio.year, fine.year}]
+    return sum(inizio <= festa <= fine for festa in feste)
+
+
 def gradino(attuale: float, minimo: float, massimo: float, sali: bool) -> float:
     """Valore nell'intervallo: parte da quello in vigore e non scende."""
     passo = (massimo - minimo) / GRADINI if sali else 0.0
@@ -382,27 +405,23 @@ class Agente:
         return d
 
     def _campagne(self, obs: dict, netto: float) -> list[dict]:
-        """Una campagna piccola per turno verso le famiglie che servono, entro un tetto di spesa fisso."""
+        """Nei turni con una festività, una campagna per ogni tipo di utente, entro un tetto di spesa fisso."""
         limiti = _dict(obs.get("limits"))
-        ytd = _dict(_dict(obs.get("cer")).get("year_to_date"))
-        turno, turni = int(numero(obs.get("tick"))), numero(obs.get("n_ticks"))
-        if not self.campagne_ammesse or netto <= CAMPAGNE_RISERVA_EUR or turno < 2 or turno >= CAMPAGNE_QUOTA_ANNO * turni:
+        feste = festivita_nel_turno(obs)
+        if not self.campagne_ammesse or netto <= CAMPAGNE_RISERVA_EUR or not feste:
             return []
-        immessa = numero(ytd.get("energia_immessa_kwh"))
-        if immessa <= 0:
-            return []
-        mancano_consumi = numero(ytd.get("energia_condivisa_kwh")) / immessa < CONDIVISIONE_SOGLIA
         puntata = min(max(CAMPAGNA_PUNTATA_EUR, numero(limiti.get("puntata_min_eur"))),
                       numero(limiti.get("puntata_max_eur")))
-        contatti = int(min(CAMPAGNA_CONTATTI, numero(limiti.get("max_contatti"))))
-        campagna = {"tipo": "famiglia_consumatrice" if mancano_consumi else "famiglia_prosumer",
-                    "contatti": contatti, "puntata_eur": puntata}
-        costo = contatti * puntata
-        if valida_campagne([campagna], limiti) or self._campagne_eur + costo > CAMPAGNE_MAX_EUR:
-            return []
-        self._campagne_eur += costo
-        self._speso += costo
-        return [campagna]
+        contatti = int(min(CAMPAGNA_CONTATTI * feste, numero(limiti.get("max_contatti"))))
+        campagne = []
+        for tipo in dict.fromkeys(t for t in _lista(limiti.get("tipi_candidato")) if isinstance(t, str)):
+            campagna = {"tipo": tipo, "contatti": contatti, "puntata_eur": puntata}
+            costo = contatti * puntata
+            if valida_campagne([campagna], limiti) or self._campagne_eur + costo > CAMPAGNE_MAX_EUR:
+                continue
+            self._campagne_eur += costo
+            campagne.append(campagna)
+        return campagne
 
     def rifiutata(self) -> None:
         """L'Arena ha respinto l'ultima decisione: minimo al turno dopo, e niente più campagne se ne aveva."""
