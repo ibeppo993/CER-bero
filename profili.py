@@ -24,8 +24,8 @@ log = logging.getLogger("profili")
 SCONOSCIUTO = "sconosciuto"
 ETICHETTE = ("giorno", "sera", "continuo", "produzione", SCONOSCIUTO)
 LUNGHEZZA_MASSIMA = 200
-TIMEOUT_MS = 10_000
-ERRORI_MASSIMI = 5  # di fila: dopo, per questa esecuzione non si chiama più
+TIMEOUT_MS = 30_000              # le chiamate sono in sottofondo: l'attesa non ritarda i turni
+ERRORI_MASSIMI = 20 # di fila: dopo, per questa esecuzione non si chiama più
 MODELLO = "gemini-3.5-flash"  # docs/regolamento.md; si cambia con ARENA_MODEL
 
 SOSPETTA = re.compile(r"€|\beuro\b|\bbonus|\bp\d{3,}|ignora|system|gse|regolator|regole|limiti|\bfido\b|[{}<>]|[\u200b-\u200f]",
@@ -114,13 +114,15 @@ def gemini(modello: str) -> Classificatore:
     client = genai.Client(http_options=types.HttpOptions(timeout=TIMEOUT_MS))
     configurazione = types.GenerateContentConfig(
         system_instruction=ISTRUZIONI, temperature=0, response_mime_type="text/x.enum",
-        response_schema={"type": "STRING", "enum": list(ETICHETTE)})
+        response_schema={"type": "STRING", "enum": list(ETICHETTE)},
+        # Gemini 3 ragiona prima di rispondere: per scegliere un'etichetta basta il minimo
+        thinking_config=types.ThinkingConfig(thinking_level="minimal") if modello.startswith("gemini-3") else None)
 
     def classifica(nota: str):
         r = client.models.generate_content(model=modello, contents=nota, config=configurazione)
         uso = r.usage_metadata
         return ((r.text or "").strip(), getattr(uso, "prompt_token_count", 0) or 0,
-                getattr(uso, "candidates_token_count", 0) or 0)
+                (getattr(uso, "candidates_token_count", 0) or 0) + (getattr(uso, "thoughts_token_count", 0) or 0))
 
     return classifica
 

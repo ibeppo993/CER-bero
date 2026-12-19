@@ -64,9 +64,9 @@ class TestProfili(unittest.TestCase):
 
         p = Profilatore(rotto)
         p._esecutore.submit = lambda funzione, nota: funzione(nota)  # in linea, per contare
-        for n in range(20):
+        for n in range(profili.ERRORI_MASSIMI + 10):
             p.etichetta(f"Casa abitata di giorno, variante {n}.")
-        self.assertEqual(len(chiamate), 5)
+        self.assertEqual(len(chiamate), profili.ERRORI_MASSIMI)
 
     def test_il_profilo_non_cambia_la_spesa(self):
         obs = copy.deepcopy(OBS)
@@ -97,7 +97,7 @@ class TestProfili(unittest.TestCase):
             p.etichetta(f"Casa abitata di giorno, variante {n}.")
         via.set()
         p.attendi()
-        self.assertLessEqual(len(chiamate), 6)  # la soglia più la chiamata già partita
+        self.assertLessEqual(len(chiamate), profili.ERRORI_MASSIMI + 1)  # la soglia più la chiamata già partita
 
     def test_il_profilo_cambia_l_ordine_non_gli_importi(self):
         obs = copy.deepcopy(OBS)

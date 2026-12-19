@@ -315,6 +315,7 @@ class Agente:
         self._sole: tuple = (None, [])  # (turno, indice solare per fascia) dell'ultima previsione vista
         self._fattore = 1.0  # riduzione dei premi alle imprese: una volta scesa non risale
         self._campagne_eur = 0.0  # spesa massima già impegnata in campagne nella manche
+        self._residuo_imprese = 0.0
         self.campagne_ammesse = True  # spente se l'Arena respinge una decisione che ne conteneva
         self._inviate = False
         self.limiti_manche: dict = {}  # da match_start: alcuni limiti (permanenza) stanno solo lì
@@ -323,6 +324,12 @@ class Agente:
         """Non solleva eccezioni e non ritorna decisioni non valide secondo :func:`valida`."""
         if isinstance(obs, dict):
             obs = {**obs, "limits": {**self.limiti_manche, **_dict(obs.get("limits"))}}
+            if "permanenza_max_eur_mese" not in obs["limits"]:
+                # sta solo in match_start: dopo un riavvio a metà manche si conserva il contributo in vigore
+                vigente = _dict(_dict(obs.get("cer")).get("permanenza"))
+                obs["limits"]["permanenza_max_eur_mese"] = {
+                    k: max(numero(vigente.get(k)), INTERVALLI_PERMANENZA[cat][0])
+                    for cat, k in zip(CATEGORIE, CHIAVI_PERMANENZA)}
         if self.respinta:
             # il server ha regole che non conosciamo: meglio un turno senza azioni che tre respinte di fila
             log.warning("decisione precedente respinta: invio quella minima")
@@ -498,13 +505,14 @@ class Agente:
         # oltre il tetto i premi alle imprese si restituiscono raddoppiati: si riducono per arrivare a fine anno
         pagato = numero(_dict(cer.get("year_to_date")).get("pagato_imprese"))
         tetto_imprese = MARGINE_TETTO_IMPRESE * QUOTA_IMPRESE * annuo
-        usato = max(pagato, self._accettati_imprese)
+        usato = pagato + self._accettati_imprese  # nel dubbio che il pagato non comprenda i bonus, si sommano
         spazio = tetto_imprese - usato
         servono = costo("impresa", listino, permanenza) * max(numero(obs.get("n_ticks")) - numero(obs.get("tick")), 1)
         fattore = min(max(spazio / servono, 0.0), 1.0) if servono > 0 else float(spazio > 0)
         # finché si è usata meno di metà del tetto non si taglia: a inizio anno la previsione oscilla
         if usato > tetto_imprese / 2:
             self._fattore = min(self._fattore, fattore)
+        self._residuo_imprese = servono * self._fattore  # listino e permanenza da pagare fino a fine anno
         for cat, chiave in zip(CATEGORIE, CHIAVI_PERMANENZA):
             f = 1.0 if cat == "non_impresa" else self._fattore
             d["listino"][cat] = {v: [_limita(x * f, tetto) for x in listino[v]] for v in VERSI}
@@ -571,7 +579,7 @@ class Agente:
         # max e non somma: se i bonus accettati rientrano già in pagato_imprese non si contano due volte
         pagato = numero(_dict(cer.get("year_to_date")).get("pagato_imprese"))
         spazio_imprese = (MARGINE_TETTO_IMPRESE * QUOTA_IMPRESE * incentivo_annuo(incentivo, obs)
-                          - max(pagato, self._accettati_imprese))
+                          - pagato - self._accettati_imprese - self._residuo_imprese)
         for cid in ordine:
             c = candidati[cid]
             primo, massimo_bonus = BONUS[c["type"]]
@@ -751,12 +759,20 @@ def collega(agente: Agente, url: str, token: str, registro: Registratore | None 
     def esito(ack: dict) -> None:
         if ack.get("accepted"):
             agente.respinta = False
-        else:
+        elif not ack.get("late"):  # un ritardo di rete non dice che la decisione fosse sbagliata
             agente.rifiutata()
         if registro:
             registro.ack(ack)
 
+    manche = None
+
     def evento(msg: dict) -> None:
+        nonlocal manche
+        if msg.get("type") in ("match_start", "tick") and msg.get("match_id") != manche:
+            # l'SDK azzera i turni confermati solo con match_start: se si perde, scarterebbe la manche nuova
+            manche = msg.get("match_id")
+            client._acked.clear()
+            agente.nuova_manche({})
         if msg.get("type") == "match_start":
             agente.nuova_manche(_dict(msg.get("limits")))
         if registro:

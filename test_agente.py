@@ -3,7 +3,7 @@ import copy
 import logging
 import unittest
 
-from agente import Agente, righe_pulite, ripiego, valida
+from agente import Agente, collega, righe_pulite, ripiego, valida
 
 logging.disable(logging.CRITICAL)
 
@@ -173,6 +173,38 @@ class TestDecide(unittest.TestCase):
     def test_all_ultimo_turno_il_fondo_sociale_copre_anche_il_periodo_in_corso(self):
         obs = con(tick=49, market={"candidates": []})
         self.assertEqual(self.controlla(obs)["sociale_eur"], round(0.12 * 1000 * 50 / 49 - 10, 2))
+
+    def test_match_start_perso_la_manche_nuova_si_gioca_lo_stesso(self):
+        client = collega(Agente(), "http://127.0.0.1:1", "cer_finto")
+        client.on_event({"type": "match_start", "match_id": "a", "limits": {}})
+        client._acked.add(0)
+        client.on_event({"type": "tick", "match_id": "a", "tick": 1})
+        self.assertEqual(client._acked, {0})
+        client.on_event({"type": "tick", "match_id": "b", "tick": 0})
+        self.assertEqual(client._acked, set())
+
+    def test_dopo_un_riavvio_la_permanenza_non_si_azzera(self):
+        limiti = {k: v for k, v in OBS["limits"].items() if k != "permanenza_max_eur_mese"}
+        obs = con(tick=12, limits=limiti)
+        obs["cer"]["permanenza"] = {"non_impresa_eur_mese": 0.91}
+        self.assertEqual(Agente().decide(obs)["permanenza"]["non_impresa_eur_mese"], 0.91)
+
+    def test_un_ack_in_ritardo_non_spegne_le_campagne(self):
+        agente = Agente()
+        client = collega(agente, "http://127.0.0.1:1", "cer_finto")
+        self.assertTrue(agente.decide(self.festa())["campagne"])
+        client.on_ack({"accepted": False, "late": True})
+        self.assertEqual((agente.respinta, agente.campagne_ammesse), (False, True))
+        client.on_ack({"accepted": False, "late": False})
+        self.assertEqual((agente.respinta, agente.campagne_ammesse), (True, False))
+
+    def test_tetto_imprese_somma_pagato_e_bonus_accettati(self):
+        a, obs = Agente(), self.con_pmi()  # tetto usato 1200
+        self.assertEqual(len(a.decide(obs)["offerte"]), 1)  # bonus di 120
+        obs.update(tick=13)
+        obs["cer"]["year_to_date"]["pagato_imprese"] = 1000
+        obs["cer"]["last_tick"] = {"offerte": [{"candidate_id": "pmi", "esito": "accettata"}]}
+        self.assertEqual(a.decide(obs)["offerte"], [])  # 1000 + 120 + 120 supera il tetto
 
     def test_con_cassa_bassa_il_fondo_sociale_resta_al_minimo(self):
         obs = con(cer={"cash_cents": 50_000, "year_to_date": {"incentivo_maturato": 1000, "sociale": 0}})
