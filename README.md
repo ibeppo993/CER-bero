@@ -43,7 +43,7 @@ uv run --no-project --with-requirements requirements.txt python agente.py
 
 Si accende da solo se trova `GOOGLE_API_KEY`, oppure le variabili Vertex AI indicate in [docs/regolamento.md](docs/regolamento.md). Il modello si cambia con `ARENA_MODEL`. Le chiavi stanno in `.env`, che va caricato con `--env-file .env`; il file JSON di un account di servizio va tenuto fuori dalla cartella del repo. Mai in Git.
 
-Prima della gara, per vedere che il modello risponda: `python profili.py registrazioni/<data-ora>.jsonl` (con `google-genai` installato).
+Prima della gara, per vedere che il modello risponda: `python profili.py` (usa l'ultima registrazione; serve `google-genai` installato).
 
 ```bash
 uv run --env-file .env --no-project --with-requirements requirements.txt --with google-genai python agente.py

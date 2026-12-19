@@ -14,6 +14,7 @@ import logging
 import os
 import re
 import sys
+from pathlib import Path
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from typing import Callable
@@ -152,6 +153,8 @@ def prova(percorso: str) -> None:
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        raise SystemExit("uso: python profili.py registrazioni/<data-ora>.jsonl")
-    prova(sys.argv[1])
+    # senza argomenti: l'ultima registrazione
+    registrazioni = sorted(str(f) for f in (Path(__file__).parent / "registrazioni").glob("*.jsonl"))
+    if not (percorsi := sys.argv[1:] or registrazioni[-1:]):
+        raise SystemExit("nessuna registrazione: python profili.py <file>.jsonl")
+    prova(percorsi[0])
