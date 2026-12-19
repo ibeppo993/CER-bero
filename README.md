@@ -47,12 +47,23 @@ Ogni esecuzione scrive in `registrazioni/` (esclusa da Git) un `.txt` leggibile,
 uv run --no-project --with-requirements requirements.txt python -m unittest
 ```
 
+## Simulatore
+
+Un'Arena locale per provare conformità, dati sporchi, prompt injection, guasti di rete, carico e scadenze, senza toccare quella vera:
+
+```bash
+uv run --no-project --with-requirements requirements.txt python simulatore.py
+```
+
+Scenari e limiti in [docs/simulatore.md](docs/simulatore.md).
+
 ## Struttura
 
 | Percorso | Contenuto |
 |---|---|
 | `agente.py` | Il nostro agente: strategia, controllo delle regole, registro |
-| `test_agente.py` | Test dell'agente |
+| `simulatore.py` | Arena locale e scenari di prova |
+| `test_agente.py`, `test_simulatore.py` | Test |
 | `arena_client.py`, `esempio_base.py`, `esempio_adk.py` | SDK ed esempi degli organizzatori, non modificati |
 | [docs/](docs/README.md) | Strategia, risultati, decisioni, regolamento |
 
