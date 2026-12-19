@@ -9,4 +9,5 @@
 | 2026-12-19 | Listino a zero per le imprese | Il tetto non è noto e lo sforamento costa il doppio | superata |
 | 2026-12-19 | Premi e permanenza al livello delle CER che crescevano, imprese comprese entro una quota | Analisi della prova: abbiamo giocato quasi come il bot passivo; effetto non misurato; spendeva troppo sui turni della Manche 01 | superata |
 | 2026-12-19 | Listino e permanenza a intervallo, solo verso l'alto; spesa in quota dell'incentivo previsto; imprese pagate | Manche 01: i tagli coincidono con cali di fiducia, i limiti cambiano da manche a manche, le imprese portano l'energia condivisa | attiva |
+| 2026-12-19 | Minimi più bassi, fondo sociale più alto, priorità ai candidati liberi | Spesa sull'incentivo troppo alta nel rigioco; nella Manche 01 nessuna offerta accettata da chi era in un'altra CER | attiva |
 | 2026-12-19 | Gemini non decide in partita | Senza un modello delle reazioni dei soci non si può dimostrare che faccia meglio del codice | attiva |

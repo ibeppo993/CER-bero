@@ -33,7 +33,7 @@ class TestDecide(unittest.TestCase):
     def test_turno_normale(self):
         d = self.controlla(OBS)
         self.assertEqual(len(d["offerte"]), 4)
-        self.assertEqual(d["sociale_eur"], 80.0)
+        self.assertEqual(d["sociale_eur"], 110.0)
         self.assertGreater(d["listino"]["non_impresa"]["prelievo"][2], 0)
 
     def test_limiti_stretti(self):
@@ -52,16 +52,16 @@ class TestDecide(unittest.TestCase):
     def test_parte_dal_minimo_e_ignora_le_altre_cer(self):
         rivale = {"id": "cer_01", "listino": {"non_impresa": {"immissione": [0.3] * 6, "prelievo": [0.3] * 6}}}
         d = self.controlla(con(market={"candidates": [], "cers": [rivale]}))
-        self.assertEqual(d["listino"]["non_impresa"]["immissione"], [0.02, 0.02, 0.005, 0.005, 0.02, 0.03])
-        self.assertEqual(d["permanenza"]["non_impresa_eur_mese"], 0.6)
+        self.assertEqual(d["listino"]["non_impresa"]["immissione"], [0.012, 0.012, 0.0, 0.0, 0.012, 0.02])
+        self.assertEqual(d["permanenza"]["non_impresa_eur_mese"], 0.4)
 
     def test_sale_solo_dove_manca_energia(self):
         manca_immissione = self.turno(10, 100)
-        self.assertGreater(manca_immissione["immissione"][3], 0.005)
-        self.assertEqual(manca_immissione["prelievo"][3], 0.02)
+        self.assertGreater(manca_immissione["immissione"][3], 0.0)
+        self.assertEqual(manca_immissione["prelievo"][3], 0.012)
         avanza = self.turno(100, 10)
-        self.assertGreater(avanza["prelievo"][3], 0.02)
-        self.assertEqual(avanza["immissione"][3], 0.005)
+        self.assertGreater(avanza["prelievo"][3], 0.012)
+        self.assertEqual(avanza["immissione"][3], 0.0)
 
     def test_non_scende_e_non_supera_il_massimo(self):
         alto = {"immissione": [0.2] * 6, "prelievo": [0.0, 0.0, 0.03, 0.03, 0.0, 0.0]}
@@ -70,13 +70,13 @@ class TestDecide(unittest.TestCase):
         self.assertEqual(d["prelievo"][3], 0.03)
 
     def test_oltre_il_budget_non_sale(self):
-        self.assertEqual(self.turno(1000, 100_000)["immissione"][3], 0.005)
+        self.assertEqual(self.turno(1000, 100_000)["immissione"][3], 0.0)
 
     def test_permanenza_sale_se_si_perdono_soci(self):
         obs = con(tick=10)
         obs["cer"].update(permanenza={"non_impresa_eur_mese": 0.7}, last_tick={"usciti": [{"id": "x"}]},
                           year_to_date={"incentivo_maturato": 4000})
-        self.assertEqual(self.controlla(obs)["permanenza"]["non_impresa_eur_mese"], 0.8)
+        self.assertEqual(self.controlla(obs)["permanenza"]["non_impresa_eur_mese"], 0.85)
 
     def test_il_bonus_cresce_dopo_un_rifiuto_fino_al_massimo(self):
         a, obs = Agente(), self.con_pmi()
@@ -87,6 +87,42 @@ class TestDecide(unittest.TestCase):
             importi.append(a.decide(obs)["offerte"][0]["bonus_eur"])
             obs["cer"]["last_tick"] = {"offerte": [{"candidate_id": "pmi", "esito": "rifiutata"}]}
         self.assertEqual((importi[0], importi[1], importi[-1]), (120.0, 150.0, 250.0))
+
+    def test_prima_i_candidati_liberi(self):
+        obs = copy.deepcopy(OBS)
+        obs["market"]["candidates"][3]["cer_attuale"] = "cer_01"  # il più grande è già altrove
+        self.assertEqual(self.controlla(obs)["offerte"][0]["candidate_id"], "p0003")
+
+    def test_il_bonus_segue_l_energia_del_candidato(self):
+        obs = copy.deepcopy(OBS)
+        for c, kwh in zip(obs["market"]["candidates"], (1000, 2000, 2000, 6000)):
+            c["consumo_annuo_stimato_kwh"] = kwh
+        importi = {o["candidate_id"]: o["bonus_eur"] for o in self.controlla(obs)["offerte"]}
+        self.assertEqual((importi["p0001"], importi["p0002"], importi["p0004"]), (37.5, 50.0, 75.0))
+
+    def test_con_piu_sole_previsto_si_premia_l_immissione_che_mancava(self):
+        def giro(sole_dopo):
+            a = Agente()
+            obs = con(tick=9, market={"candidates": []}, forecast={"indice_solare": [[0.1] * 24]})
+            obs["cer"].update(members=[{"category": "non_impresa", "last_tick_kwh": {"serie": [[12, 60, 100, "ok"]]}}],
+                              year_to_date={"incentivo_maturato": 4000})
+            a.decide(obs)
+            obs.update(tick=10, forecast={"indice_solare": [[sole_dopo] * 24]})
+            return a.decide(obs)["listino"]["non_impresa"]["immissione"][3]
+        self.assertGreater(giro(0.1), giro(0.2))  # col doppio del sole l'immissione non manca più
+
+    def test_le_imprese_si_riducono_a_gradi_avvicinandosi_al_tetto(self):
+        def premio(pagato):
+            obs = self.con_pmi(pagato=pagato)
+            obs["cer"]["members"] = [{"category": "impresa", "type": "pmi_consumatrice"}]
+            return self.controlla(obs)["permanenza"]["impresa_eur_mese"]
+        self.assertGreater(premio(0), premio(1199))  # tetto usato: 0,8 * 0,30 * 1000 * 50 / 10 = 1200
+        self.assertGreater(premio(1199), 0)
+        self.assertEqual(premio(1300), 0)
+
+    def test_con_cassa_bassa_il_fondo_sociale_resta_al_minimo(self):
+        obs = con(cer={"cash_cents": 50_000, "year_to_date": {"incentivo_maturato": 1000, "sociale": 0}})
+        self.assertEqual(self.controlla(obs)["sociale_eur"], 60.0)
 
     def mercato(self, kwp_membri, prelievo, ora=12, senza_serie=False):
         serie = [] if senza_serie else [[ora, 0, prelievo, "ok"]]
@@ -117,13 +153,13 @@ class TestDecide(unittest.TestCase):
         obs["cer"].update(year_to_date={"incentivo_maturato": 1000, "pagato_imprese": pagato}, **cer)
         return obs
 
-    def test_imprese_solo_entro_il_tetto(self):  # tetto: 30% di 1000 * 50 / 10
+    def test_imprese_solo_entro_il_tetto(self):  # tetto usato: 80% del 30% di 1000 * 50 / 10
         self.assertEqual(len(self.controlla(self.con_pmi())["offerte"]), 1)
-        self.assertEqual(self.controlla(self.con_pmi(pagato=1490))["offerte"], [])
+        self.assertEqual(self.controlla(self.con_pmi(pagato=1190))["offerte"], [])
 
     def test_i_bonus_rifiutati_non_consumano_il_budget_imprese(self):
         a, obs = Agente(), self.con_pmi()
-        obs["cer"]["year_to_date"]["incentivo_maturato"] = 130  # il tetto basta per un solo bonus
+        obs["cer"]["year_to_date"]["incentivo_maturato"] = 130  # 156 € di spazio: un solo bonus
         self.assertEqual(len(a.decide(obs)["offerte"]), 1)
         obs.update(tick=13)
         obs["cer"]["last_tick"] = {"offerte": [{"candidate_id": "pmi", "esito": "rifiutata"}]}
@@ -212,7 +248,7 @@ class TestDecide(unittest.TestCase):
         a = Agente()
         a.limiti_manche = {"permanenza_max_eur_mese": 20.0}
         limiti = {k: v for k, v in OBS["limits"].items() if k != "permanenza_max_eur_mese"}
-        self.assertEqual(a.decide(con(limits=limiti))["permanenza"]["non_impresa_eur_mese"], 0.6)
+        self.assertEqual(a.decide(con(limits=limiti))["permanenza"]["non_impresa_eur_mese"], 0.4)
 
     def test_ripiego_conserva_lo_stato(self):
         listino = {c: {v: [0.02] * 6 for v in ("immissione", "prelievo")} for c in ("non_impresa", "impresa")}

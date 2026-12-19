@@ -101,6 +101,8 @@ class TestProfili(unittest.TestCase):
         a, b = obs["market"]["candidates"][:2]
         obs["market"]["candidates"] = [dict(a, nota="Fuori casa fino a tardi."), dict(b, nota="Sempre in casa.")]
         obs["limits"]["max_offerte"] = 1
+        for c in obs["market"]["candidates"]:
+            c["consumo_annuo_stimato_kwh"] = 3000  # stessa energia: il bonus non cambia con l'ordine
         p = Profilatore(lambda nota: ("giorno" if "casa." in nota else "sera", 1, 1))
         senza = Agente().decide(obs)["offerte"]
         for c in obs["market"]["candidates"]:

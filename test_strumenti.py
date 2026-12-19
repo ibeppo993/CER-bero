@@ -23,7 +23,7 @@ class TestStrumenti(unittest.TestCase):
         decisioni, non_valide = rigioca.ridecidi(inizio, turni)
         self.assertEqual((len(decisioni), non_valide), (5, 0))
         incentivo = turni[-1]["cer"]["year_to_date"]["incentivo_maturato"]
-        self.assertLessEqual(sum(d["sociale_eur"] for d in decisioni.values()), 0.09 * incentivo + 0.01)
+        self.assertLessEqual(sum(d["sociale_eur"] for d in decisioni.values()), 0.12 * incentivo + 0.01)
         self.assertGreaterEqual(rigioca.riepilogo(inizio, turni, decisioni)["premi e permanenza"], 0)
 
 
