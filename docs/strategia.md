@@ -4,20 +4,21 @@
 
 Ogni valore numerico è una **stima** da tarare: l'economia dell'Arena non è pubblica. Intervalli e quote sono le costanti in testa ad `agente.py`.
 
-**Promesse** (listino e permanenza): si parte dal minimo dell'intervallo, si sale a gradini e non si scende. Il livello di partenza è quello in vigore, quindi vale anche dopo un riavvio. **Mosse singole** (bonus, offerte, fondo sociale): variano liberamente a ogni turno.
+**Promesse** (permanenza): si parte dal minimo dell'intervallo, si sale a gradini e non si scende. **Listino**: parte dal minimo, sale su deficit e cala di un gradino su surplus opposto, ma la somma complessiva non scende oltre il 15% in un turno (protezione fiducia). Il livello di partenza è quello in vigore, quindi vale anche dopo un riavvio. **Mosse singole** (bonus, offerte, fondo sociale): variano liberamente a ogni turno.
 
 | Leva | Regola |
 |---|---|
-| Listino | Per fascia: sale l'immissione dove manca energia, il prelievo dove avanza. Uguale per famiglie e imprese; non insegue le altre CER |
-| Permanenza | Sale se nel turno precedente sono usciti più soci di quanti ne siano entrati |
-| Freno ai rialzi | Nessun rialzo se premi, permanenza e bonus della manche supererebbero la quota dell'incentivo **già maturato**, o se la cassa è sotto la riserva. I minimi si pagano comunque |
+| Listino | Per fascia: sale l'immissione dove manca energia (anche da 0 kWh), sale il prelievo dove avanza; discesa graduale di 1 gradino sul lato in surplus con soglia di tutela sul totale. Fasce notturne `0-8` a zero. Non insegue le altre CER |
+| Permanenza | Sale se nel turno precedente sono usciti più soci di quanti ne siano entrati; non scende |
+| Freno ai rialzi | Nessun rialzo se premi, permanenza e bonus della manche supererebbero la quota dell'incentivo maturato/atteso, o se la cassa è sotto la riserva |
 | Incentivo previsto (per il tetto imprese) | Il più basso fra la media per turno e la proiezione con il sole di ogni mese (curva di addestramento) |
-| Imprese | Premi azzerati solo se supererebbero il tetto: oltre si restituiscono raddoppiati (regolamento) |
-| Offerte | Bilancio sull'anno: immissione stimata dalla taglia degli impianti contro consumi diurni. Se mancano impianti, produttori di taglia compatibile; altrimenti consumatori, i più grandi prima |
+| Imprese | Listino scalato in modo continuo tra `25%` e `85%` del listino famiglie per restare entro `QUOTA_IMPRESE * annuo`; permanenza azzerata solo se lo spazio sul tetto non basta nemmeno per la quota fissa |
+| Offerte | Bilancio sull'anno: immissione stimata dalla taglia degli impianti contro consumi diurni. Se mancano impianti, produttori di taglia compatibile; altrimenti consumatori, con lieve priorità a candidati liberi (`cer_attuale: null`) e con batteria |
 | Bonus | Per tipo di candidato, cresce dopo ogni rifiuto fino a un massimo |
-| Fondo sociale | Quota dell'incentivo maturato sopra il minimo del 5%, versata a ogni turno |
+| Fondo sociale | Dinamico: dal `9%` al `18%` dell'incentivo maturato al crescere della cassa netta sopra `2.500 €`, versato a ogni turno |
 | Campagne | Non usate |
-| Profili (opzionale) | Con le credenziali Google, Gemini etichetta la nota di ogni famiglia consumatrice; l'etichetta cambia solo l'ordine fra le famiglie. Le note sospette non vengono inviate. Vedi `profili.py` |
+| Profili (opzionale) | Orchestrati tramite Google ADK (`Agent` + `InMemoryRunner`): `gemini-decision-2` (adapter `BaseLlm`, 0 output token + difesa semantica anti-injection) con ripiego automatico su `gemini-3.5-flash-lite` Vertex AI (`thinking_budget=0`). Riordina i candidati solo *dentro* ciascun tipo di consumatore, senza cambiare spesa. Vedi `profili.py` |
+| Stratega (opzionale) | Supervisore asincrono Google ADK (`Agent` + `output_schema`) su soli KPI numerici (zero stringhe libere dell'Arena): `gemini-helium` con ripiego automatico su `gemini-3.5-flash` Vertex AI. Aggiorna ogni 3 turni poche quote dentro intervalli rigidi. Vedi `stratega.py` |
 
 Protezioni:
 

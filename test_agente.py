@@ -33,7 +33,8 @@ class TestDecide(unittest.TestCase):
     def test_turno_normale(self):
         d = self.controlla(OBS)
         self.assertEqual(len(d["offerte"]), 4)
-        self.assertEqual(d["sociale_eur"], 80.0)
+        # cash 5000€ -> quota sociale dinamica 0.09 + 0.09 * (2500 / 3000) = 0.165 -> 165 - 10 = 155.0
+        self.assertEqual(d["sociale_eur"], 155.0)
         self.assertGreater(d["listino"]["non_impresa"]["prelievo"][2], 0)
 
     def test_limiti_stretti(self):
@@ -52,25 +53,69 @@ class TestDecide(unittest.TestCase):
     def test_parte_dal_minimo_e_ignora_le_altre_cer(self):
         rivale = {"id": "cer_01", "listino": {"non_impresa": {"immissione": [0.3] * 6, "prelievo": [0.3] * 6}}}
         d = self.controlla(con(market={"candidates": [], "cers": [rivale]}))
-        self.assertEqual(d["listino"]["non_impresa"]["immissione"], [0.02, 0.02, 0.005, 0.005, 0.02, 0.03])
+        self.assertEqual(d["listino"]["non_impresa"]["immissione"], [0.0, 0.0, 0.005, 0.005, 0.015, 0.025])
         self.assertEqual(d["permanenza"]["non_impresa_eur_mese"], 0.6)
 
     def test_sale_solo_dove_manca_energia(self):
         manca_immissione = self.turno(10, 100)
         self.assertGreater(manca_immissione["immissione"][3], 0.005)
-        self.assertEqual(manca_immissione["prelievo"][3], 0.02)
+        self.assertEqual(manca_immissione["prelievo"][3], 0.005)
         avanza = self.turno(100, 10)
-        self.assertGreater(avanza["prelievo"][3], 0.02)
+        self.assertGreater(avanza["prelievo"][3], 0.005)
         self.assertEqual(avanza["immissione"][3], 0.005)
+
+    def test_immissione_sale_anche_da_zero_kwh(self):
+        manca_del_tutto = self.turno(0, 100)
+        self.assertGreater(manca_del_tutto["immissione"][3], 0.005)
+        avanza_del_tutto = self.turno(100, 0)
+        self.assertGreater(avanza_del_tutto["prelievo"][3], 0.005)
 
     def test_non_scende_e_non_supera_il_massimo(self):
         alto = {"immissione": [0.2] * 6, "prelievo": [0.0, 0.0, 0.03, 0.03, 0.0, 0.0]}
         d = self.turno(100, 100, listino=alto)
-        self.assertEqual(d["immissione"], [0.035, 0.035, 0.01, 0.01, 0.04, 0.055])
+        self.assertEqual(d["immissione"], [0.0, 0.0, 0.025, 0.02, 0.045, 0.06])
         self.assertEqual(d["prelievo"][3], 0.03)
 
+    def test_listino_scende_gradualmente_su_surplus_opposto_senza_crollo_totale(self):
+        # Immissione diurna alta, prelievo diurno basso; in estate (molta immessa) l'immissione scende di 1 gradino
+        listino = {"immissione": [0.0, 0.0, 0.025, 0.02, 0.045, 0.06],
+                   "prelievo": [0.0, 0.0, 0.005, 0.005, 0.0, 0.0]}
+        d = self.turno(100, 10, listino=listino, ora=12)
+        self.assertLess(d["immissione"][3], 0.02)
+        self.assertGreater(d["prelievo"][3], 0.005)
+        # Se proviamo a tagliare tutte le fasce contemporaneamente oltre il 15%, la guardia fiducia frena il taglio
+        listino_alto = {"immissione": [0.0, 0.0, 0.025, 0.02, 0.045, 0.06],
+                        "prelievo": [0.0, 0.0, 0.032, 0.035, 0.012, 0.0]}
+        membro_molti = {"category": "non_impresa", "last_tick_kwh": {"serie": [
+            [8, 100, 1, "ok"], [12, 100, 1, "ok"], [16, 100, 1, "ok"], [20, 100, 1, "ok"]]}}
+        obs = con(tick=10, market={"candidates": []})
+        obs["cer"].update(members=[membro_molti], year_to_date={"incentivo_maturato": 4000},
+                          listino={"non_impresa": listino_alto})
+        d2 = self.controlla(obs)["listino"]["non_impresa"]
+        somma_prec = sum(listino_alto["immissione"]) + sum(listino_alto["prelievo"])
+        self.assertGreaterEqual(sum(d2["immissione"]) + sum(d2["prelievo"]), 0.85 * somma_prec)
+
+    def test_imprese_scalate_gradualmente_prima_del_tetto(self):
+        obs = self.con_pmi(pagato=1400)  # tetto 30% di 5000 = 1500, spazio residuo = 100
+        obs["cer"]["members"] = [{"category": "impresa", "type": "pmi_consumatrice",
+                                  "last_tick_kwh": {"serie": [[12, 0, 5000, "ok"]]}}]
+        d = self.controlla(obs)
+        # La permanenza resta attiva perché il costo fisso di permanenza sta nel residuo
+        self.assertGreater(d["permanenza"]["impresa_eur_mese"], 0)
+        # Il listino impresa è ridotto rispetto a quello non_impresa per rispettare lo spazio residuo
+        self.assertGreater(d["listino"]["impresa"]["prelievo"][3], 0)
+        self.assertLess(d["listino"]["impresa"]["prelievo"][3], d["listino"]["non_impresa"]["prelievo"][3])
+
+    def test_fondo_sociale_dinamico_con_cassa_alta_e_bassa(self):
+        bassa = con(cer={"cash_cents": 200_000, "debt_cents": 0, "members": [],
+                         "year_to_date": {"incentivo_maturato": 1000, "sociale": 0}})
+        alta = con(cer={"cash_cents": 800_000, "debt_cents": 0, "members": [],
+                        "year_to_date": {"incentivo_maturato": 1000, "sociale": 0}})
+        self.assertEqual(self.controlla(bassa)["sociale_eur"], 90.0)
+        self.assertEqual(self.controlla(alta)["sociale_eur"], 180.0)
+
     def test_oltre_il_budget_non_sale(self):
-        self.assertEqual(self.turno(1000, 100_000)["immissione"][3], 0.005)
+        self.assertEqual(self.turno(1000, 400_000)["immissione"][3], 0.005)
 
     def test_permanenza_sale_se_si_perdono_soci(self):
         obs = con(tick=10)
@@ -200,6 +245,40 @@ class TestDecide(unittest.TestCase):
         serie = [[0, 1, 2, "ok"], [0, 1, 2, "ok"], [1, 1, 2, "ok"], [2, 1000, -5, "ok"], [3, 1, None, "ok"]]
         righe = righe_pulite({"last_tick_kwh": {"serie": serie}})
         self.assertEqual((sum(r[1] for r in righe), sum(r[2] for r in righe)), (3.0, 4.0))
+
+    def test_serie_scarta_righe_con_qualita_errore(self):
+        serie = [[0, 5, 5, "errore"], [1, 2, 3, "ok"], [2, 1, 2, "stimato"]]
+        righe = righe_pulite({"last_tick_kwh": {"serie": serie}})
+        self.assertEqual((sum(r[1] for r in righe), sum(r[2] for r in righe)), (3.0, 5.0))
+
+    def test_input_non_dizionario(self):
+        for obs in (None, [], "x", 123):
+            d = Agente().decide(obs)
+            self.assertEqual(valida(d, {}), [])
+            self.assertEqual(d["offerte"], [])
+
+    def test_valida_offerte_malformate(self):
+        base = ripiego(OBS)
+        for offerte in ([None], ["x"], [{"candidate_id": None, "bonus_eur": 10}]):
+            self.assertNotEqual(valida({**base, "offerte": offerte}, OBS), [])
+
+    def test_limiti_none_non_sovrascrivono_match_start_e_fido_default(self):
+        a = Agente()
+        a.limiti_manche = {"permanenza_max_eur_mese": 20.0}
+        obs = con(limits={**OBS["limits"], "permanenza_max_eur_mese": None, "fido_eur": None},
+                  cer={"cash_cents": -100, "debt_cents": 0, "year_to_date": {"incentivo_maturato": 1000, "sociale": 0}})
+        d = a.decide(obs)
+        self.assertEqual(d["permanenza"]["non_impresa_eur_mese"], 0.6)
+        self.assertGreater(d["listino"]["non_impresa"]["immissione"][5], 0.0)
+
+    def test_cambio_manche_azzera_respinta(self):
+        a = Agente()
+        self.assertEqual(valida(a.decide(OBS), OBS), [])
+        a.respinta = True
+        nuova = con(match_id="m2", tick=0)
+        d = a.decide(nuova)
+        self.assertGreater(d["sociale_eur"], 0.0)
+        self.assertFalse(a.respinta)
 
     def test_dopo_una_respinta_va_sul_minimo(self):
         a = Agente()
