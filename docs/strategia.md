@@ -10,8 +10,8 @@ Ogni valore numerico è una **stima** da tarare: l'economia dell'Arena non è pu
 |---|---|
 | Listino | Per fascia: sale l'immissione dove manca energia, il prelievo dove avanza. Uguale per famiglie e imprese; non insegue le altre CER |
 | Permanenza | Sale se nel turno precedente sono usciti più soci di quanti ne siano entrati |
-| Freno ai rialzi | Nessun rialzo se premi, permanenza e bonus supererebbero la quota dell'incentivo annuo previsto, o se la cassa è sotto la riserva |
-| Incentivo previsto | Il più basso fra la media per turno e la proiezione con il sole di ogni mese (curva di addestramento) |
+| Freno ai rialzi | Nessun rialzo se premi, permanenza e bonus della manche supererebbero la quota dell'incentivo **già maturato**, o se la cassa è sotto la riserva. I minimi si pagano comunque |
+| Incentivo previsto (per il tetto imprese) | Il più basso fra la media per turno e la proiezione con il sole di ogni mese (curva di addestramento) |
 | Imprese | Premi azzerati solo se supererebbero il tetto: oltre si restituiscono raddoppiati (regolamento) |
 | Offerte | Bilancio sull'anno: immissione stimata dalla taglia degli impianti contro consumi diurni. Se mancano impianti, produttori di taglia compatibile; altrimenti consumatori, i più grandi prima |
 | Bonus | Per tipo di candidato, cresce dopo ogni rifiuto fino a un massimo |

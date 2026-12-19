@@ -66,7 +66,7 @@ class TestDecide(unittest.TestCase):
     def test_non_scende_e_non_supera_il_massimo(self):
         alto = {"immissione": [0.2] * 6, "prelievo": [0.0, 0.0, 0.03, 0.03, 0.0, 0.0]}
         d = self.turno(100, 100, listino=alto)
-        self.assertEqual(d["immissione"], [0.035, 0.035, 0.02, 0.02, 0.04, 0.055])
+        self.assertEqual(d["immissione"], [0.035, 0.035, 0.01, 0.01, 0.04, 0.055])
         self.assertEqual(d["prelievo"][3], 0.03)
 
     def test_oltre_il_budget_non_sale(self):

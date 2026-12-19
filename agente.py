@@ -37,13 +37,13 @@ RISERVA_EUR = 1000.0             # sotto questa cassa netta non si fanno offerte
 # listino per fascia (minimo, massimo) in €/kWh: si parte dal minimo, si sale a gradini e non si scende
 FASCE_ORARIE = ((0, 4), (4, 8), (8, 12), (12, 16), (16, 20), (20, 24))
 INTERVALLI_LISTINO = {
-    "immissione": ((0.02, 0.035), (0.02, 0.035), (0.005, 0.02), (0.005, 0.02), (0.02, 0.04), (0.03, 0.055)),
+    "immissione": ((0.02, 0.035), (0.02, 0.035), (0.005, 0.01), (0.005, 0.01), (0.02, 0.04), (0.03, 0.055)),
     "prelievo": ((0.0, 0.0), (0.0, 0.0), (0.02, 0.045), (0.02, 0.045), (0.01, 0.02), (0.0, 0.0)),
 }
 INTERVALLI_PERMANENZA = {"non_impresa": (0.6, 1.0), "impresa": (0.4, 0.5)}  # €/mese per membro
 GRADINI = 4                      # rialzi per andare dal minimo al massimo
 SQUILIBRIO = 1.2                 # oltre questo rapporto fra immessa e prelevata la fascia è sbilanciata
-QUOTA_SPESA = 0.45               # premi, permanenza e bonus accettati, sull'incentivo annuo previsto
+QUOTA_SPESA = 0.45               # oltre questa parte dell'incentivo già maturato non si rialza
 INCENTIVO_ATTESO = 8000.0        # € l'anno, finché non c'è incentivo maturato
 BONUS = {"famiglia_consumatrice": (50.0, 80.0), "famiglia_prosumer": (60.0, 80.0),  # € (primo, massimo)
          "pmi_consumatrice": (120.0, 250.0), "pmi_prosumer": (100.0, 200.0),
@@ -244,6 +244,7 @@ class Agente:
         self._offerte_imprese: dict[str, float] = {}  # bonus proposti a imprese, in attesa di esito
         self._accettati_imprese = 0.0
         self._accettati = 0.0  # tutti i bonus accettati nella manche
+        self._speso = 0.0  # premi e permanenza della manche, stimati sulle serie orarie
         self._proposti: dict[str, float] = {}  # bonus in attesa di esito
         self._rifiuti: dict[str, int] = {}
         self.respinta = False  # l'ultimo ack era negativo: il turno dopo si va sul minimo
@@ -296,6 +297,7 @@ class Agente:
             self._manche, self._offerti = obs.get("match_id"), {}
             self._offerte_imprese, self._accettati_imprese = {}, 0.0
             self._accettati, self._proposti, self._rifiuti = 0.0, {}, {}
+            self._speso = 0.0
         # contano solo i bonus accettati: quelli rifiutati non consumano il budget
         for esito in _lista(_dict(cer.get("last_tick")).get("offerte")):
             cid = _dict(esito).get("candidate_id")
@@ -367,9 +369,17 @@ class Agente:
                 for i in range(6))
 
         annuo = incentivo_annuo(incentivo, obs)
+        # il turno appena chiuso, ai livelli in vigore; il freno guarda ciò che è già successo, non le previsioni
+        vigente = _dict(_dict(cer.get("listino")).get("non_impresa"))
+        if all(len(_lista(vigente.get(v))) == 6 for v in VERSI):
+            per_cat = {cat: {v: [numero(x) for x in _lista(_dict(_dict(cer.get("listino")).get(cat)).get(v))] or [0.0] * 6
+                             for v in VERSI} for cat in CATEGORIE}
+            permanenze = {cat: numero(_dict(cer.get("permanenza")).get(k)) for cat, k in zip(CATEGORIE, CHIAVI_PERMANENZA)}
+            self._speso += sum(costo(cat, per_cat[cat], permanenze) for cat in CATEGORIE
+                               if all(len(per_cat[cat][v]) == 6 for v in VERSI))
         listino, permanenza = livelli(True)
-        spesa = sum(costo(cat, listino, permanenza) for cat in CATEGORIE) * max(numero(obs.get("n_ticks")), 1)
-        if netto <= RISERVA_EUR or spesa + self._accettati > QUOTA_SPESA * annuo:
+        prossimo = sum(costo(cat, listino, permanenza) for cat in CATEGORIE)
+        if netto <= RISERVA_EUR or self._speso + prossimo + self._accettati > QUOTA_SPESA * incentivo:
             listino, permanenza = livelli(False)  # niente rialzi, ma nemmeno tagli
 
         # oltre il tetto i premi alle imprese si restituiscono raddoppiati: è l'unico caso in cui si azzerano
