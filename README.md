@@ -49,6 +49,8 @@ Prima della gara, per vedere che il modello risponda: `python profili.py registr
 uv run --env-file .env --no-project --with-requirements requirements.txt --with google-genai python agente.py
 ```
 
+L'agente resta collegato fra una manche e l'altra: si ferma con Ctrl+C. Va avviata **una sola copia** (la seconda scollega la prima).
+
 Ogni esecuzione scrive in `registrazioni/` (esclusa da Git) un `.txt` leggibile, con messaggi, decisioni, tempi ed errori, e un `.jsonl` per le analisi. Il token è oscurato.
 
 ## Test

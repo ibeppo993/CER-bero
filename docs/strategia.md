@@ -17,7 +17,7 @@ Ogni valore numerico è una **stima** da tarare: l'economia dell'Arena non è pu
 | Offerte | Bilancio sull'anno: immissione stimata dalla taglia degli impianti contro consumi diurni. Se mancano impianti, produttori di taglia compatibile; altrimenti consumatori. I più grandi prima, con un peso in più a chi non è in nessuna CER. Nessuna offerta alle piccole industrie di altre CER |
 | Bonus | Per tipo di candidato, proporzionato alla sua energia rispetto ai simili; cresce dopo ogni rifiuto fino a un massimo |
 | Fondo sociale | Quota dell'incentivo maturato sopra il minimo del 5%, versata a ogni turno; più bassa con la cassa sotto la riserva |
-| Campagne | Non usate |
+| Campagne | Una piccola per turno verso le famiglie consumatrici se la condivisione è sotto soglia, altrimenti verso i prosumer. Tetto di spesa per manche calcolato come contatti × puntata (costo vero non documentato); niente a inizio e fine anno o con poca cassa; spente se l'Arena respinge la decisione che le conteneva |
 | Profili (opzionale) | Con le credenziali Google, Gemini etichetta la nota di ogni famiglia consumatrice; l'etichetta cambia solo l'ordine fra le famiglie. Le note sospette non vengono inviate. Vedi `profili.py` |
 
 Protezioni:

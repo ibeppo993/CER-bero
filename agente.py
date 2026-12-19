@@ -67,6 +67,14 @@ GIORNI_TURNO = 25                # se manca il numero di turni della manche
 SOLE_MESI = (20.6, 30.7, 97.7, 88.4, 138.4, 140.1, 191.1, 162.6, 112.4, 64.4, 38.3, 23.6)
 GIORNI_MESI = (31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)
 
+# campagne: il costo vero non è documentato, quindi si conta il peggiore (contatti × puntata)
+CAMPAGNA_CONTATTI = 10
+CAMPAGNA_PUNTATA_EUR = 2.0
+CAMPAGNE_MAX_EUR = 300.0         # in tutta la manche
+CAMPAGNE_QUOTA_ANNO = 0.75       # nessuna campagna nell'ultima parte: un nuovo socio rende poco
+CAMPAGNE_RISERVA_EUR = 2000.0    # sotto questa cassa netta niente campagne
+CONDIVISIONE_SOGLIA = 0.55       # condivisa/immessa: sotto, mancano consumi; sopra, mancano impianti
+
 # quanto pesa il consumo dichiarato secondo il profilo letto nella nota (stime)
 PESO_PROFILO = {"giorno": 1.3, "continuo": 1.2, "sera": 0.5}
 
@@ -106,6 +114,27 @@ def _tetto_permanenza(limiti: dict, chiave: str) -> float:
     if isinstance(t, dict):
         t = t.get(chiave, t.get(chiave.removesuffix("_eur_mese")))
     return numero(t)
+
+
+def valida_campagne(campagne, limiti: dict) -> list[str]:
+    """Regole del regolamento: al più una per tipo, tipo ammesso, contatti e puntata entro i limiti."""
+    if not isinstance(campagne, list):
+        return ["campagne non è una lista"]
+    tipi, errori = [], []
+    for c in campagne:
+        if not isinstance(c, dict) or set(c) != {"tipo", "contatti", "puntata_eur"}:
+            return ["campi campagna errati"]
+        tipi.append(c["tipo"])
+        contatti, puntata = c["contatti"], numero(c["puntata_eur"], -1.0)
+        if c["tipo"] not in _lista(limiti.get("tipi_candidato")):
+            errori.append("tipo di campagna sconosciuto")
+        if type(contatti) is not int or not 1 <= contatti <= numero(limiti.get("max_contatti")):
+            errori.append("contatti fuori intervallo")
+        if not 0 < numero(limiti.get("puntata_min_eur")) <= puntata <= numero(limiti.get("puntata_max_eur")):
+            errori.append("puntata fuori intervallo")
+    if len(tipi) != len(set(map(str, tipi))):
+        errori.append("più campagne per lo stesso tipo")
+    return errori
 
 
 def valida(decisione: dict, obs: dict) -> list[str]:
@@ -153,8 +182,7 @@ def valida(decisione: dict, obs: dict) -> list[str]:
             errori.append("campi offerta errati")
         controlla(o.get("bonus_eur"), numero(limiti.get("bonus_max_eur")), "bonus_eur")
 
-    if decisione.get("campagne") != []:
-        errori.append("campagne non ancora gestite")
+    errori += valida_campagne(decisione.get("campagne"), limiti)
     controlla(decisione.get("sociale_eur"), math.inf, "sociale_eur")
     return errori
 
@@ -263,6 +291,9 @@ class Agente:
         self._ultima: tuple = (None, None)  # ultimo turno deciso e sua decisione
         self._sole: tuple = (None, [])  # (turno, indice solare per fascia) dell'ultima previsione vista
         self._fattore = 1.0  # riduzione dei premi alle imprese: una volta scesa non risale
+        self._campagne_eur = 0.0  # spesa massima già impegnata in campagne nella manche
+        self.campagne_ammesse = True  # spente se l'Arena respinge una decisione che ne conteneva
+        self._inviate = False
         self.limiti_manche: dict = {}  # da match_start: alcuni limiti (permanenza) stanno solo lì
 
     def decide(self, obs: dict) -> dict:
@@ -279,7 +310,12 @@ class Agente:
                 return copy.deepcopy(self._ultima[1])
             decisione = self._strategia(obs)
             errori = valida(decisione, obs)
+            if errori and decisione["campagne"]:  # si rinuncia alle campagne, non a tutto il turno
+                log.error("campagne scartate in locale: %s", "; ".join(errori))
+                decisione["campagne"] = []
+                errori = valida(decisione, obs)
             if not errori:
+                self._inviate = bool(decisione["campagne"])
                 if chiave[1] is not None:
                     self._ultima = (chiave, copy.deepcopy(decisione))
                 return decisione
@@ -312,6 +348,7 @@ class Agente:
             self._offerte_imprese, self._accettati_imprese = {}, 0.0
             self._accettati, self._proposti, self._rifiuti = 0.0, {}, {}
             self._speso, self._sole, self._fattore = 0.0, (None, []), 1.0
+            self._campagne_eur = 0.0
         # contano solo i bonus accettati: quelli rifiutati non consumano il budget
         for esito in _lista(_dict(cer.get("last_tick")).get("offerte")):
             cid = _dict(esito).get("candidate_id")
@@ -336,10 +373,45 @@ class Agente:
         if netto > RISERVA_EUR and not (turni and turno >= FINE_OFFERTE * turni):
             d["offerte"] = self._offerte(obs, netto, incentivo)
 
+        d["campagne"] = self._campagne(obs, netto)
         quota = QUOTA_SOCIALE if netto > RISERVA_EUR else QUOTA_SOCIALE_MIN
-        dovuto = quota * incentivo - numero(ytd.get("sociale"))
+        # all'ultimo turno il maturato non comprende ancora il periodo che si sta per giocare
+        base = incentivo * turni / turno if turni and turno >= turni - 1 > 0 else incentivo
+        dovuto = quota * base - numero(ytd.get("sociale"))
         d["sociale_eur"] = round(max(0.0, dovuto), 2)
         return d
+
+    def _campagne(self, obs: dict, netto: float) -> list[dict]:
+        """Una campagna piccola per turno verso le famiglie che servono, entro un tetto di spesa fisso."""
+        limiti = _dict(obs.get("limits"))
+        ytd = _dict(_dict(obs.get("cer")).get("year_to_date"))
+        turno, turni = int(numero(obs.get("tick"))), numero(obs.get("n_ticks"))
+        if not self.campagne_ammesse or netto <= CAMPAGNE_RISERVA_EUR or turno < 2 or turno >= CAMPAGNE_QUOTA_ANNO * turni:
+            return []
+        immessa = numero(ytd.get("energia_immessa_kwh"))
+        if immessa <= 0:
+            return []
+        mancano_consumi = numero(ytd.get("energia_condivisa_kwh")) / immessa < CONDIVISIONE_SOGLIA
+        puntata = min(max(CAMPAGNA_PUNTATA_EUR, numero(limiti.get("puntata_min_eur"))),
+                      numero(limiti.get("puntata_max_eur")))
+        contatti = int(min(CAMPAGNA_CONTATTI, numero(limiti.get("max_contatti"))))
+        campagna = {"tipo": "famiglia_consumatrice" if mancano_consumi else "famiglia_prosumer",
+                    "contatti": contatti, "puntata_eur": puntata}
+        costo = contatti * puntata
+        if valida_campagne([campagna], limiti) or self._campagne_eur + costo > CAMPAGNE_MAX_EUR:
+            return []
+        self._campagne_eur += costo
+        self._speso += costo
+        return [campagna]
+
+    def rifiutata(self) -> None:
+        """L'Arena ha respinto l'ultima decisione: minimo al turno dopo, e niente più campagne se ne aveva."""
+        self.respinta = True
+        if self._inviate:
+            self.campagne_ammesse = False
+
+    def nuova_manche(self, limiti: dict) -> None:
+        self.limiti_manche, self.respinta, self.campagne_ammesse, self._inviate = limiti, False, True, False
 
     def _fidelizza(self, obs: dict, d: dict, netto: float, incentivo: float) -> None:
         """Listino e permanenza dentro i loro intervalli: si sale dove serve, se il budget lo consente."""
@@ -632,7 +704,8 @@ def main() -> None:
                      verify_tls=os.environ.get("ARENA_VERIFY_TLS", "1") != "0")
     log.info("arena %s | registro in %s", args.url, registro.testo)
     try:
-        client.run(client.decide)
+        # resta collegato fra una manche e l'altra: si ferma solo con Ctrl+C
+        client.run(client.decide, stop_on_match_end=False)
     except KeyboardInterrupt:
         log.info("interrotto a mano")
     finally:
@@ -657,13 +730,16 @@ def collega(agente: Agente, url: str, token: str, registro: Registratore | None 
         return decisione
 
     def esito(ack: dict) -> None:
-        agente.respinta = not ack.get("accepted")
+        if ack.get("accepted"):
+            agente.respinta = False
+        else:
+            agente.rifiutata()
         if registro:
             registro.ack(ack)
 
     def evento(msg: dict) -> None:
         if msg.get("type") == "match_start":
-            agente.limiti_manche = _dict(msg.get("limits"))
+            agente.nuova_manche(_dict(msg.get("limits")))
         if registro:
             registro.messaggio(msg)
 

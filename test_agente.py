@@ -136,6 +136,40 @@ class TestDecide(unittest.TestCase):
         obs["cer"]["year_to_date"]["incentivo_maturato"] = 5000  # ora il tetto basterebbe
         self.assertLessEqual(a.decide(obs)["permanenza"]["impresa_eur_mese"], ridotto)
 
+    def con_energia(self, condivisa, **obs):
+        limiti = dict(OBS["limits"], tipi_candidato=["famiglia_consumatrice", "famiglia_prosumer"],
+                      max_contatti=500, puntata_min_eur=1.0, puntata_max_eur=6.0)
+        return con(limits=limiti, cer={"cash_cents": 500_000, "year_to_date": {
+            "energia_immessa_kwh": 100, "energia_condivisa_kwh": condivisa}}, **dict({"tick": 10}, **obs))
+
+    def test_campagna_verso_le_famiglie_che_servono(self):
+        self.assertEqual(self.controlla(self.con_energia(40))["campagne"],
+                         [{"tipo": "famiglia_consumatrice", "contatti": 10, "puntata_eur": 2.0}])
+        self.assertEqual(self.controlla(self.con_energia(80))["campagne"][0]["tipo"], "famiglia_prosumer")
+
+    def test_campagne_entro_il_tetto_della_manche(self):
+        a = Agente()
+        spesa = sum(c["contatti"] * c["puntata_eur"] for t in range(2, 100)
+                    for c in a.decide(self.con_energia(40, tick=t, n_ticks=200))["campagne"])
+        self.assertEqual(spesa, 300.0)
+
+    def test_campagne_spente_dopo_un_rifiuto_e_riaccese_alla_manche_nuova(self):
+        a = Agente()
+        self.assertTrue(a.decide(self.con_energia(40))["campagne"])
+        a.rifiutata()
+        a.respinta = False
+        self.assertEqual(a.decide(self.con_energia(40, tick=11))["campagne"], [])
+        a.nuova_manche({})
+        self.assertTrue(a.decide(self.con_energia(40, tick=12, match_id="m2"))["campagne"])
+
+    def test_niente_campagne_a_inizio_o_fine_anno_o_senza_limiti(self):
+        for obs in (self.con_energia(40, tick=1), self.con_energia(40, tick=40), con(tick=10)):
+            self.assertEqual(self.controlla(obs)["campagne"], [])
+
+    def test_all_ultimo_turno_il_fondo_sociale_copre_anche_il_periodo_in_corso(self):
+        obs = con(tick=49, market={"candidates": []})
+        self.assertEqual(self.controlla(obs)["sociale_eur"], round(0.12 * 1000 * 50 / 49 - 10, 2))
+
     def test_con_cassa_bassa_il_fondo_sociale_resta_al_minimo(self):
         obs = con(cer={"cash_cents": 50_000, "year_to_date": {"incentivo_maturato": 1000, "sociale": 0}})
         self.assertEqual(self.controlla(obs)["sociale_eur"], 60.0)

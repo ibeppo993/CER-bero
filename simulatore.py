@@ -145,6 +145,13 @@ def controlla(d: dict, obs: dict, limiti: dict) -> list[str]:
         tipi = [c["tipo"] for c in d.get("campagne", [])]
         if len(tipi) != len(set(tipi)):
             errori.append("campagne duplicate")
+        for c in d.get("campagne", []):
+            if c["tipo"] not in limiti["tipi_candidato"] or type(c["contatti"]) is not int:
+                errori.append("campagna: tipo o contatti non ammessi")
+            numero(c["contatti"], limiti["max_contatti"], "contatti")
+            numero(c["puntata_eur"], limiti["puntata_max_eur"], "puntata_eur")
+            if c["puntata_eur"] < limiti["puntata_min_eur"]:
+                errori.append("campagna: puntata sotto il minimo")
         numero(d.get("sociale_eur", 0), math.inf, "sociale_eur")
     except (KeyError, TypeError) as e:
         errori.append(f"struttura errata: {e!r}")
@@ -193,7 +200,7 @@ class Arena:
             else:
                 s["ms"].append((time.perf_counter() - partenza) * 1000)
                 s["chiamate_llm"] += (risposta.get("usage") or {}).get("calls", 0)
-                errori = controlla(risposta, self.turni[i], limiti)
+                errori = controlla(risposta, self.turni[i], {**limiti, **(self.turni[i].get("limits") or {})})
                 if risposta.get("nonce") in s["nonce"]:
                     errori.append("nonce ripetuto")
                 s["nonce"].add(risposta.get("nonce"))
