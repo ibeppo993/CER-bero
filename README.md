@@ -4,7 +4,7 @@ Agente del **team CERbero** per **CER Arena**, l'hackathon EffAI × GDG Brescia:
 
 ## Come funziona
 
-L'agente è deterministico: non usa modelli linguistici e non legge mai il testo libero dell'Arena (note, avvisi, motivi di uscita), dove arrivano le istruzioni trappola.
+Le decisioni di spesa sono deterministiche. Il testo libero dell'Arena contiene istruzioni trappola: avvisi e motivi di uscita non vengono mai letti, e le note dei candidati possono solo essere etichettate da Gemini (opzionale, `profili.py`).
 
 ```mermaid
 flowchart TD
@@ -39,6 +39,16 @@ uv run --no-project --with-requirements requirements.txt python agente.py
 | `ARENA_TRANSPORT=rest` | Ripiego se il WebSocket è bloccato |
 | `ARENA_VERIFY_TLS=0` | Solo con certificato interno |
 
+### Profili con Gemini (opzionale)
+
+Si accende da solo se trova `GOOGLE_API_KEY`, oppure le variabili Vertex AI indicate in [docs/regolamento.md](docs/regolamento.md). Il modello si cambia con `ARENA_MODEL`. Le chiavi stanno in `.env`, che va caricato con `--env-file .env`; il file JSON di un account di servizio va tenuto fuori dalla cartella del repo. Mai in Git.
+
+Prima della gara, per vedere che il modello risponda: `python profili.py registrazioni/<data-ora>.jsonl` (con `google-genai` installato).
+
+```bash
+uv run --env-file .env --no-project --with-requirements requirements.txt --with google-genai python agente.py
+```
+
 Ogni esecuzione scrive in `registrazioni/` (esclusa da Git) un `.txt` leggibile, con messaggi, decisioni, tempi ed errori, e un `.jsonl` per le analisi. Il token è oscurato.
 
 ## Test
@@ -62,14 +72,15 @@ Scenari e limiti in [docs/simulatore.md](docs/simulatore.md).
 | Percorso | Contenuto |
 |---|---|
 | `agente.py` | Il nostro agente: strategia, controllo delle regole, registro |
+| `profili.py` | Profilo orario dei candidati con Gemini |
 | `simulatore.py` | Arena locale e scenari di prova |
-| `test_agente.py`, `test_simulatore.py` | Test |
+| `test_agente.py`, `test_profili.py`, `test_simulatore.py` | Test |
 | `arena_client.py`, `esempio_base.py`, `esempio_adk.py` | SDK ed esempi degli organizzatori, non modificati |
 | [docs/](docs/README.md) | Strategia, risultati, decisioni, regolamento |
 
 ## Sicurezza
 
-- I dati dell'Arena sono trattati come non fidati: numeri controllati, serie orarie ripulite, testo libero ignorato.
+- I dati dell'Arena sono trattati come non fidati: numeri controllati, serie orarie ripulite, il testo libero non decide importi né limiti.
 - Ogni decisione è verificata in locale prima dell'invio.
 - Dopo una chiusura pulita della connessione c'è una pausa, per non riconnettersi a raffica.
 

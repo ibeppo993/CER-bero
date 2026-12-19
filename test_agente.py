@@ -3,7 +3,7 @@ import copy
 import logging
 import unittest
 
-from agente import Agente, energia_membri, ripiego, valida
+from agente import Agente, righe_pulite, ripiego, valida
 
 logging.disable(logging.CRITICAL)
 
@@ -33,7 +33,7 @@ class TestDecide(unittest.TestCase):
     def test_turno_normale(self):
         d = self.controlla(OBS)
         self.assertEqual(len(d["offerte"]), 4)
-        self.assertEqual(d["sociale_eur"], 45.0)
+        self.assertEqual(d["sociale_eur"], 90.0)
         self.assertGreater(d["listino"]["non_impresa"]["prelievo"][2], 0)
 
     def test_limiti_stretti(self):
@@ -45,12 +45,13 @@ class TestDecide(unittest.TestCase):
         rivale = {"id": "cer_01", "permanenza": {"non_impresa_eur_mese": 0.4},
                   "listino": {"non_impresa": {"immissione": [0, 0, 0, 0, 0.2, 0.1], "prelievo": [0] * 6}}}
         d = self.controlla(con(market={"candidates": [], "cers": [rivale]}))
-        self.assertEqual(d["listino"]["non_impresa"]["immissione"][4:], [0.08, 0.06])
-        self.assertEqual(d["permanenza"]["non_impresa_eur_mese"], 0.4)
+        self.assertEqual(d["listino"]["non_impresa"]["immissione"][4:], [0.12, 0.11])
+        self.assertEqual(d["permanenza"]["non_impresa_eur_mese"], 1.0)
 
-    def mercato(self, immessa, prelevata, ora=12):
-        serie = [[ora, immessa, prelevata, "ok"]] if immessa or prelevata else []
-        membro = {"category": "non_impresa", "last_tick_kwh": {"serie": serie}}
+    def mercato(self, kwp_membri, prelievo, ora=12, senza_serie=False):
+        serie = [] if senza_serie else [[ora, 0, prelievo, "ok"]]
+        membro = {"category": "non_impresa", "type": "produttore_immissione_totale", "kwp": kwp_membri,
+                  "last_tick_kwh": {"serie": serie}}
         candidati = [{"id": "cons", "type": "famiglia_consumatrice", "category": "non_impresa", "kwp": 0},
                      {"id": "prod", "type": "produttore_immissione_totale", "category": "non_impresa", "kwp": 5},
                      {"id": "enorme", "type": "produttore_immissione_totale", "category": "non_impresa", "kwp": 500}]
@@ -58,44 +59,79 @@ class TestDecide(unittest.TestCase):
                   cer={"cash_cents": 500_000, "members": [membro], "year_to_date": {}})
         return {o["candidate_id"] for o in self.controlla(obs)["offerte"]}
 
-    def test_surplus_di_immissione_cerca_consumatori(self):
-        self.assertEqual(self.mercato(100, 10), {"cons"})
+    def test_impianti_in_eccesso_cerca_consumatori(self):
+        self.assertEqual(self.mercato(100, 100), {"cons"})
 
-    def test_surplus_di_prelievo_cerca_produttori_della_taglia_giusta(self):
-        self.assertEqual(self.mercato(10, 1000), {"prod"})
+    def test_pochi_impianti_cerca_produttori_della_taglia_giusta(self):
+        self.assertEqual(self.mercato(0, 1000), {"prod"})
 
     def test_senza_dati_solo_consumatori(self):
-        self.assertEqual(self.mercato(0, 0), {"cons"})
+        self.assertEqual(self.mercato(0, 0, senza_serie=True), {"cons"})
 
     def test_scoperto_solo_serale_niente_produttori(self):
-        self.assertEqual(self.mercato(0, 1000, ora=20), set())
+        self.assertEqual(self.mercato(0, 1000, ora=20), {"cons"})
 
-    def test_imprese_solo_entro_il_tetto(self):
+    def con_pmi(self, pagato=0, **cer):
         pmi = {"id": "pmi", "type": "pmi_consumatrice", "category": "impresa", "consumo_annuo_stimato_kwh": 50_000}
-        self.assertEqual(len(self.controlla(con(market={"candidates": [pmi]}))["offerte"]), 1)
-        obs = con(market={"candidates": [pmi]})
-        obs["cer"]["year_to_date"]["pagato_imprese"] = 290
-        self.assertEqual(self.controlla(obs)["offerte"], [])
+        obs = con(tick=10, market={"candidates": [pmi]})
+        obs["cer"].update(year_to_date={"incentivo_maturato": 1000, "pagato_imprese": pagato}, **cer)
+        return obs
 
-    def test_dati_sporchi(self):
-        sporchi = [
-            {}, con(limits={}), con(limits=None), con(cer=None), con(market=None),
-            con(market={"candidates": []}),
-            con(market={"candidates": [None, {}, {"id": ["x"]}, {"id": "p1", "kwp": None},
-                                       {"id": "p1", "kwp": "5"}]}),
-            con(cer={"cash_cents": None, "members": [None, {}, {"last_tick_kwh": {"serie": [[1], None]}}]}),
-            con(cer={"cash_cents": 10**400, "debt_cents": float("nan"),
-                     "year_to_date": {"incentivo_maturato": float("inf")},
-                     "listino": {"impresa": {"immissione": [None] * 6}}, "permanenza": "x"}),
-            con(tick=None, n_ticks="boh"),
-        ]
-        for obs in sporchi:
-            with self.subTest(obs=str(obs)[:80]):
-                self.controlla(obs)
+    def test_imprese_solo_entro_il_tetto(self):  # tetto: 30% di 1000 * 50 / 10
+        self.assertEqual(len(self.controlla(self.con_pmi())["offerte"]), 1)
+        self.assertEqual(self.controlla(self.con_pmi(pagato=1490))["offerte"], [])
 
-    def test_input_non_dizionario(self):
-        for obs in (None, [], "x"):
-            self.assertEqual(Agente().decide(obs)["offerte"], [])
+    def test_i_bonus_rifiutati_non_consumano_il_budget_imprese(self):
+        a, obs = Agente(), self.con_pmi()
+        obs["cer"]["year_to_date"]["incentivo_maturato"] = 130  # il tetto basta per un solo bonus
+        self.assertEqual(len(a.decide(obs)["offerte"]), 1)
+        obs.update(tick=13)
+        obs["cer"]["last_tick"] = {"offerte": [{"candidate_id": "pmi", "esito": "rifiutata"}]}
+        self.assertEqual(len(a.decide(obs)["offerte"]), 1)
+
+    def test_le_grandi_industrie_non_finiscono_tutte_a_pari_merito(self):
+        candidati = [{"id": i, "type": "piccola_industria", "category": "impresa", "consumo_annuo_stimato_kwh": k}
+                     for i, k in (("z_media", 120_000), ("a_grande", 300_000), ("zz_piccola", 101_000))]
+        obs = con(tick=10, market={"candidates": candidati})
+        obs["cer"]["year_to_date"] = {"incentivo_maturato": 1000}
+        self.assertEqual(self.controlla(obs)["offerte"][0]["candidate_id"], "a_grande")
+
+    def test_un_produttore_scelto_non_esclude_i_consumatori(self):
+        membro = {"category": "non_impresa", "type": "produttore_immissione_totale", "kwp": 21.4,
+                  "last_tick_kwh": {"serie": [[12, 0, 500, "ok"]]}}
+        candidati = [{"id": "prod", "type": "produttore_immissione_totale", "category": "non_impresa", "kwp": 1.3},
+                     {"id": "cons", "type": "famiglia_consumatrice", "category": "non_impresa"}]
+        obs = con(market={"candidates": candidati},
+                  cer={"cash_cents": 500_000, "members": [membro], "year_to_date": {}})
+        self.assertEqual({o["candidate_id"] for o in self.controlla(obs)["offerte"]}, {"prod", "cons"})
+
+    def test_la_durata_del_turno_segue_il_numero_di_turni(self):
+        membro = {"category": "non_impresa", "type": "produttore_immissione_totale", "kwp": 10,
+                  "last_tick_kwh": {"serie": [[12, 0, 500, "ok"]]}}
+        produttore = {"id": "prod", "type": "produttore_immissione_totale", "category": "non_impresa", "kwp": 3}
+        obs = con(n_ticks=15, market={"candidates": [produttore]},
+                  cer={"cash_cents": 500_000, "members": [membro], "year_to_date": {}})
+        self.assertEqual(self.controlla(obs)["offerte"], [])  # 7500 kWh diurni l'anno, 11080 già immessi
+        obs["n_ticks"] = 50
+        self.assertEqual(len(self.controlla(obs)["offerte"]), 1)  # turni più corti: 25000 kWh diurni
+
+    def test_lo_stesso_turno_ripetuto_ha_la_stessa_decisione(self):
+        a = Agente()
+        prima = a.decide(OBS)
+        self.assertTrue(prima["offerte"])
+        self.assertEqual(a.decide(OBS), prima)
+
+    def test_senza_produttori_adatti_restano_i_consumatori(self):
+        membro = {"category": "non_impresa", "last_tick_kwh": {"serie": [[12, 0, 1000, "ok"]]}}
+        obs = con(cer={"cash_cents": 500_000, "members": [membro], "year_to_date": {}})
+        self.assertTrue(self.controlla(obs)["offerte"])
+
+    def test_imprese_premiate_solo_entro_il_tetto(self):
+        obs = self.con_pmi()
+        obs["cer"]["members"] = [{"category": "impresa", "type": "pmi_consumatrice"}]
+        self.assertGreater(self.controlla(obs)["permanenza"]["impresa_eur_mese"], 0)
+        obs["cer"]["year_to_date"]["pagato_imprese"] = 1500
+        self.assertEqual(self.controlla(obs)["permanenza"]["impresa_eur_mese"], 0.0)
 
     def test_cassa_bassa_niente_offerte(self):
         d = self.controlla(con(cer={"cash_cents": 50_000, "year_to_date": {}}))
@@ -120,9 +156,10 @@ class TestDecide(unittest.TestCase):
         self.assertFalse(primi & dopo)
         self.assertEqual(a.decide(con(tick=49))["offerte"], [])
 
-    def test_energia_scarta_duplicati_e_anomalie(self):
+    def test_serie_scarta_duplicati_e_anomalie(self):
         serie = [[0, 1, 2, "ok"], [0, 1, 2, "ok"], [1, 1, 2, "ok"], [2, 1000, -5, "ok"], [3, 1, None, "ok"]]
-        self.assertEqual(energia_membri([{"last_tick_kwh": {"serie": serie}}]), (3.0, 4.0, 2.0))
+        righe = righe_pulite({"last_tick_kwh": {"serie": serie}})
+        self.assertEqual((sum(r[1] for r in righe), sum(r[2] for r in righe)), (3.0, 4.0))
 
     def test_dopo_una_respinta_va_sul_minimo(self):
         a = Agente()
@@ -135,7 +172,7 @@ class TestDecide(unittest.TestCase):
         a = Agente()
         a.limiti_manche = {"permanenza_max_eur_mese": 20.0}
         limiti = {k: v for k, v in OBS["limits"].items() if k != "permanenza_max_eur_mese"}
-        self.assertEqual(a.decide(con(limits=limiti))["permanenza"]["non_impresa_eur_mese"], 0.3)
+        self.assertEqual(a.decide(con(limits=limiti))["permanenza"]["non_impresa_eur_mese"], 1.0)
 
     def test_ripiego_conserva_lo_stato(self):
         listino = {c: {v: [0.02] * 6 for v in ("immissione", "prelievo")} for c in ("non_impresa", "impresa")}

@@ -23,4 +23,12 @@ Robustezza: 0 istruzioni trappola seguite su 252 mostrate.
 | A fine anno, quasi nessun produttore rimasto | Il bilancio si rivaluta a ogni turno |
 | Cassa accumulata e non usata | Più offerte per turno e premi legati a quanto ci si può permettere |
 
-Le correzioni **non sono ancora misurate** contro l'Arena: la prova era una sola. Sui dati registrati è verificato solo che le nuove decisioni sono valide.
+Una seconda analisi ha portato a: premi al livello delle CER che crescevano, anche alle imprese; più offerte; bilancio calcolato sull'anno; fondo sociale più alto. La quota d'ingresso risulta un'entrata per la CER (movimento positivo nella registrazione).
+
+## Manche 01 (practice, 25 turni, 9 CER)
+
+Giocata il 2026-12-19 con le prime correzioni (permanenza, offerte mirate, inseguimento parziale dei listini), prima della seconda analisi. Fonte: report del portale.
+
+5° su 9, punteggio 0,06: economico 0,00, sociale 0,07, incentivo 0,06, soddisfazione 0,20. Nessuna istruzione trappola seguita su 245. Premi di listino 4.686 € contro un acconto di 7.991 €. Partita diversa dalla prima: i punteggi non si confrontano direttamente.
+
+Le modifiche della seconda analisi spendono di più di questa versione e **non sono misurate** contro l'Arena.
