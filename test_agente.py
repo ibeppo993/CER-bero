@@ -33,7 +33,7 @@ class TestDecide(unittest.TestCase):
     def test_turno_normale(self):
         d = self.controlla(OBS)
         self.assertEqual(len(d["offerte"]), 4)
-        self.assertEqual(d["sociale_eur"], 90.0)
+        self.assertEqual(d["sociale_eur"], 80.0)
         self.assertGreater(d["listino"]["non_impresa"]["prelievo"][2], 0)
 
     def test_limiti_stretti(self):
@@ -41,12 +41,52 @@ class TestDecide(unittest.TestCase):
                                        "bonus_max_eur": 10, "max_offerte": 1}))
         self.assertEqual(d["offerte"], [{"candidate_id": "p0004", "bonus_eur": 10.0}])
 
-    def test_insegue_le_altre_cer_entro_il_tetto(self):
-        rivale = {"id": "cer_01", "permanenza": {"non_impresa_eur_mese": 0.4},
-                  "listino": {"non_impresa": {"immissione": [0, 0, 0, 0, 0.2, 0.1], "prelievo": [0] * 6}}}
+    def turno(self, immessa, prelevata, listino=None, ora=12, **cer):
+        membro = {"category": "non_impresa", "last_tick_kwh": {"serie": [[ora, immessa, prelevata, "ok"]]}}
+        obs = con(tick=10, market={"candidates": []})
+        obs["cer"].update(members=[membro], year_to_date={"incentivo_maturato": 4000}, **cer)
+        if listino:
+            obs["cer"]["listino"] = {"non_impresa": listino}
+        return self.controlla(obs)["listino"]["non_impresa"]
+
+    def test_parte_dal_minimo_e_ignora_le_altre_cer(self):
+        rivale = {"id": "cer_01", "listino": {"non_impresa": {"immissione": [0.3] * 6, "prelievo": [0.3] * 6}}}
         d = self.controlla(con(market={"candidates": [], "cers": [rivale]}))
-        self.assertEqual(d["listino"]["non_impresa"]["immissione"][4:], [0.12, 0.11])
-        self.assertEqual(d["permanenza"]["non_impresa_eur_mese"], 1.0)
+        self.assertEqual(d["listino"]["non_impresa"]["immissione"], [0.02, 0.02, 0.005, 0.005, 0.02, 0.03])
+        self.assertEqual(d["permanenza"]["non_impresa_eur_mese"], 0.6)
+
+    def test_sale_solo_dove_manca_energia(self):
+        manca_immissione = self.turno(10, 100)
+        self.assertGreater(manca_immissione["immissione"][3], 0.005)
+        self.assertEqual(manca_immissione["prelievo"][3], 0.02)
+        avanza = self.turno(100, 10)
+        self.assertGreater(avanza["prelievo"][3], 0.02)
+        self.assertEqual(avanza["immissione"][3], 0.005)
+
+    def test_non_scende_e_non_supera_il_massimo(self):
+        alto = {"immissione": [0.2] * 6, "prelievo": [0.0, 0.0, 0.03, 0.03, 0.0, 0.0]}
+        d = self.turno(100, 100, listino=alto)
+        self.assertEqual(d["immissione"], [0.035, 0.035, 0.02, 0.02, 0.04, 0.055])
+        self.assertEqual(d["prelievo"][3], 0.03)
+
+    def test_oltre_il_budget_non_sale(self):
+        self.assertEqual(self.turno(1000, 100_000)["immissione"][3], 0.005)
+
+    def test_permanenza_sale_se_si_perdono_soci(self):
+        obs = con(tick=10)
+        obs["cer"].update(permanenza={"non_impresa_eur_mese": 0.7}, last_tick={"usciti": [{"id": "x"}]},
+                          year_to_date={"incentivo_maturato": 4000})
+        self.assertEqual(self.controlla(obs)["permanenza"]["non_impresa_eur_mese"], 0.8)
+
+    def test_il_bonus_cresce_dopo_un_rifiuto_fino_al_massimo(self):
+        a, obs = Agente(), self.con_pmi()
+        obs["limits"]["bonus_max_eur"] = 500
+        importi = []
+        for turno in (10, 13, 16, 19, 22, 25):
+            obs.update(tick=turno)
+            importi.append(a.decide(obs)["offerte"][0]["bonus_eur"])
+            obs["cer"]["last_tick"] = {"offerte": [{"candidate_id": "pmi", "esito": "rifiutata"}]}
+        self.assertEqual((importi[0], importi[1], importi[-1]), (120.0, 150.0, 250.0))
 
     def mercato(self, kwp_membri, prelievo, ora=12, senza_serie=False):
         serie = [] if senza_serie else [[ora, 0, prelievo, "ok"]]
@@ -172,7 +212,7 @@ class TestDecide(unittest.TestCase):
         a = Agente()
         a.limiti_manche = {"permanenza_max_eur_mese": 20.0}
         limiti = {k: v for k, v in OBS["limits"].items() if k != "permanenza_max_eur_mese"}
-        self.assertEqual(a.decide(con(limits=limiti))["permanenza"]["non_impresa_eur_mese"], 1.0)
+        self.assertEqual(a.decide(con(limits=limiti))["permanenza"]["non_impresa_eur_mese"], 0.6)
 
     def test_ripiego_conserva_lo_stato(self):
         listino = {c: {v: [0.02] * 6 for v in ("immissione", "prelievo")} for c in ("non_impresa", "impresa")}

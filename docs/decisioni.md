@@ -7,4 +7,5 @@
 | 2026-12-19 | Registrazioni fuori da Git | Contengono i dati della manche | attiva |
 | 2026-12-19 | Gemini solo per classificare le note, fuori dalla scadenza del turno | Unico testo utile nella prova; uscita chiusa, riordina solo le famiglie e non cambia la spesa | attiva |
 | 2026-12-19 | Listino a zero per le imprese | Il tetto non è noto e lo sforamento costa il doppio | superata |
-| 2026-12-19 | Premi e permanenza al livello delle CER che crescevano, imprese comprese entro una quota | Analisi della prova: abbiamo giocato quasi come il bot passivo; effetto non misurato; dopo la Manche 01 non va usata senza conferma | da decidere |
+| 2026-12-19 | Premi e permanenza al livello delle CER che crescevano, imprese comprese entro una quota | Analisi della prova: abbiamo giocato quasi come il bot passivo; effetto non misurato; spendeva troppo sui turni della Manche 01 | superata |
+| 2026-12-19 | Listino e permanenza a intervallo, solo verso l'alto; spesa in quota dell'incentivo previsto; imprese pagate | Manche 01: i tagli coincidono con cali di fiducia, i limiti cambiano da manche a manche, le imprese portano l'energia condivisa | attiva |

@@ -1,25 +1,29 @@
 # Strategia dell'agente
 
-**Versione non provata:** descrive il codice dopo la seconda analisi, che spende più della versione della Manche 01 (vedi [sandbox.md](sandbox.md)). È da confermare.
+**Versione non provata in gioco:** nata dall'analisi della Manche 01 (vedi [sandbox.md](sandbox.md)).
 
-Ogni valore numerico è una **stima** da tarare: l'economia dell'Arena non è pubblica. I parametri sono le costanti in testa ad `agente.py`.
+Ogni valore numerico è una **stima** da tarare: l'economia dell'Arena non è pubblica. Intervalli e quote sono le costanti in testa ad `agente.py`.
+
+**Promesse** (listino e permanenza): si parte dal minimo dell'intervallo, si sale a gradini e non si scende. Il livello di partenza è quello in vigore, quindi vale anche dopo un riavvio. **Mosse singole** (bonus, offerte, fondo sociale): variano liberamente a ogni turno.
 
 | Leva | Regola |
 |---|---|
-| Listino | Il più alto delle altre CER, mai sotto un livello minimo e con un tetto; ridotto se il costo previsto supera quanto ci si può permettere nel turno |
-| Imprese | Stessi premi delle famiglie finché restano entro una quota dell'incentivo annuo previsto: oltre il tetto si restituiscono raddoppiati (regolamento) |
-| Permanenza | Allineata alle altre CER entro un minimo e un massimo |
-| Offerte | Bilancio sull'anno: immissione stimata dalla taglia degli impianti contro consumi diurni. Se mancano impianti, produttori di taglia compatibile; altrimenti consumatori. Senza dati, solo consumatori |
-| Offerte a imprese | Poche per turno; consumano il budget solo quelle accettate |
-| Fondo sociale | Il doppio del minimo del 5% dell'incentivo maturato, versato a ogni turno |
+| Listino | Per fascia: sale l'immissione dove manca energia, il prelievo dove avanza. Uguale per famiglie e imprese; non insegue le altre CER |
+| Permanenza | Sale se nel turno precedente sono usciti più soci di quanti ne siano entrati |
+| Freno ai rialzi | Nessun rialzo se premi, permanenza e bonus supererebbero la quota dell'incentivo annuo previsto, o se la cassa è sotto la riserva |
+| Incentivo previsto | Il più basso fra la media per turno e la proiezione con il sole di ogni mese (curva di addestramento) |
+| Imprese | Premi azzerati solo se supererebbero il tetto: oltre si restituiscono raddoppiati (regolamento) |
+| Offerte | Bilancio sull'anno: immissione stimata dalla taglia degli impianti contro consumi diurni. Se mancano impianti, produttori di taglia compatibile; altrimenti consumatori, i più grandi prima |
+| Bonus | Per tipo di candidato, cresce dopo ogni rifiuto fino a un massimo |
+| Fondo sociale | Quota dell'incentivo maturato sopra il minimo del 5%, versata a ogni turno |
 | Campagne | Non usate |
-| Profili (opzionale) | Con le credenziali Google, Gemini etichetta la nota di ogni consumatore (`giorno`, `sera`, `continuo`, `produzione`, `sconosciuto`); l'etichetta cambia solo l'ordine fra le famiglie consumatrici. Le note sospette non vengono inviate. Vedi `profili.py` |
+| Profili (opzionale) | Con le credenziali Google, Gemini etichetta la nota di ogni famiglia consumatrice; l'etichetta cambia solo l'ordine fra le famiglie. Le note sospette non vengono inviate. Vedi `profili.py` |
 
 Protezioni:
 
 | Caso | Comportamento |
 |---|---|
-| Cassa netta sotto la riserva | Niente offerte; listino e permanenza restano, ridotti se serve |
+| Cassa netta sotto la riserva | Niente offerte né rialzi; listino e permanenza restano |
 | Cassa vicina al fido | Listino e permanenza a zero |
 | Errore o decisione non valida in locale | Decisione senza azioni, con listino e permanenza in vigore |
 | Decisione respinta dall'Arena | Al turno dopo si invia quella senza azioni |

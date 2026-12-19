@@ -34,26 +34,34 @@ CHIAVI_PERMANENZA = ("non_impresa_eur_mese", "impresa_eur_mese")
 
 # Parametri di strategia: stime da tarare. Le fonti sono in docs/strategia.md
 RISERVA_EUR = 1000.0             # sotto questa cassa netta non si fanno offerte
-# pavimento del listino per fascia, dal turno 0: il livello delle CER che nella prova crescevano
-LISTINO_BASE = {"immissione": {5: 0.11}, "prelievo": {2: 0.045, 3: 0.045}}
-FATTORE_CONCORRENTI = 1.0        # si eguaglia il listino più alto delle altre CER
-TETTO_IMMISSIONE = 0.12          # oltre non si insegue
-TETTO_PRELIEVO = 0.045
-PERMANENZA_MINIMA = 1.0          # €/mese per membro
-PERMANENZA_MASSIMA = 2.0
-QUOTA_ACCONTO = 0.7              # parte dell'acconto medio spendibile ogni turno in premi
-BONUS = {"famiglia_consumatrice": 50.0, "famiglia_prosumer": 60.0, "pmi_consumatrice": 120.0,
-         "pmi_prosumer": 120.0, "produttore_immissione_totale": 150.0, "piccola_industria": 200.0}  # € una tantum
-MAX_OFFERTE_TURNO = 15
+# listino per fascia (minimo, massimo) in €/kWh: si parte dal minimo, si sale a gradini e non si scende
+FASCE_ORARIE = ((0, 4), (4, 8), (8, 12), (12, 16), (16, 20), (20, 24))
+INTERVALLI_LISTINO = {
+    "immissione": ((0.02, 0.035), (0.02, 0.035), (0.005, 0.02), (0.005, 0.02), (0.02, 0.04), (0.03, 0.055)),
+    "prelievo": ((0.0, 0.0), (0.0, 0.0), (0.02, 0.045), (0.02, 0.045), (0.01, 0.02), (0.0, 0.0)),
+}
+INTERVALLI_PERMANENZA = {"non_impresa": (0.6, 1.0), "impresa": (0.4, 0.5)}  # €/mese per membro
+GRADINI = 4                      # rialzi per andare dal minimo al massimo
+SQUILIBRIO = 1.2                 # oltre questo rapporto fra immessa e prelevata la fascia è sbilanciata
+QUOTA_SPESA = 0.45               # premi, permanenza e bonus accettati, sull'incentivo annuo previsto
+INCENTIVO_ATTESO = 8000.0        # € l'anno, finché non c'è incentivo maturato
+BONUS = {"famiglia_consumatrice": (50.0, 80.0), "famiglia_prosumer": (60.0, 80.0),  # € (primo, massimo)
+         "pmi_consumatrice": (120.0, 250.0), "pmi_prosumer": (100.0, 200.0),
+         "produttore_immissione_totale": (100.0, 150.0), "piccola_industria": (150.0, 300.0)}
+RIALZO_BONUS = 1.25              # dopo ogni rifiuto dello stesso candidato
+MAX_OFFERTE_TURNO = 10
 MAX_IMPRESE_TURNO = 6
-QUOTA_CASSA_OFFERTE = 0.15       # frazione della cassa netta impegnabile in un turno
+QUOTA_CASSA_OFFERTE = 0.10       # frazione della cassa netta impegnabile in un turno
 ATTESA_RIOFFERTA = 3             # turni prima di riproporre un bonus allo stesso candidato
 QUOTA_IMPRESE = 0.30             # premi e bonus alle imprese, sull'incentivo annuo previsto (tetto vero non noto)
-QUOTA_SOCIALE = 0.10             # il minimo è il 5%; il valore ottimo non è noto
+QUOTA_SOCIALE = 0.09             # il minimo è il 5%; il valore ottimo non è noto
 FINE_OFFERTE = 0.85              # niente offerte nell'ultima parte dell'anno
 RESA_KWH_KWP = 1108              # produzione annua per kWp, dalla curva di addestramento
 QUOTA_IMMESSA_PROSUMER = 0.6     # parte della produzione che un prosumer non consuma (stima)
 GIORNI_TURNO = 25                # se manca il numero di turni della manche
+# kWh/kWp di ogni mese, dalla curva di addestramento: la stagione per prevedere l'incentivo
+SOLE_MESI = (20.6, 30.7, 97.7, 88.4, 138.4, 140.1, 191.1, 162.6, 112.4, 64.4, 38.3, 23.6)
+GIORNI_MESI = (31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)
 
 # quanto pesa il consumo dichiarato secondo il profilo letto nella nota (stime)
 PESO_PROFILO = {"giorno": 1.3, "continuo": 1.2, "sera": 0.5}
@@ -199,6 +207,30 @@ def giorni_turno(obs: dict) -> float:
     return 365 / turni if turni > 0 else GIORNI_TURNO
 
 
+def quota_sole(giorni: float) -> float:
+    """Parte della produzione annua di sole nei primi ``giorni`` dell'anno."""
+    somma = 0.0
+    for sole, durata in zip(SOLE_MESI, GIORNI_MESI):
+        somma += sole * min(max(giorni / durata, 0.0), 1.0)
+        giorni -= durata
+    return somma / sum(SOLE_MESI)
+
+
+def incentivo_annuo(incentivo: float, obs: dict) -> float:
+    """Il più prudente fra la media per turno e la stagione: l'estate gonfia la prima, l'inverno la seconda."""
+    turno = numero(obs.get("tick"))
+    quota = quota_sole(turno * giorni_turno(obs))
+    if incentivo <= 0 or turno <= 0 or quota <= 0:
+        return INCENTIVO_ATTESO
+    return min(incentivo * max(numero(obs.get("n_ticks")), 1) / turno, incentivo / quota)
+
+
+def gradino(attuale: float, minimo: float, massimo: float, sali: bool) -> float:
+    """Valore nell'intervallo: parte da quello in vigore e non scende."""
+    passo = (massimo - minimo) / GRADINI if sali else 0.0
+    return round(min(max(attuale, minimo) + passo, massimo), 4)
+
+
 def fascia(ora: str) -> int | None:
     """Fascia da 4 ore di una riga della serie, contata dall'inizio del turno (mezzanotte)."""
     return (int(ora) % 24) // 4 if ora.isdigit() and len(ora) < 8 else None
@@ -211,6 +243,9 @@ class Agente:
         self._offerti: dict[str, int] = {}  # candidate_id -> turno dell'ultima offerta
         self._offerte_imprese: dict[str, float] = {}  # bonus proposti a imprese, in attesa di esito
         self._accettati_imprese = 0.0
+        self._accettati = 0.0  # tutti i bonus accettati nella manche
+        self._proposti: dict[str, float] = {}  # bonus in attesa di esito
+        self._rifiuti: dict[str, int] = {}
         self.respinta = False  # l'ultimo ack era negativo: il turno dopo si va sul minimo
         self._ultima: tuple = (None, None)  # ultimo turno deciso e sua decisione
         self.limiti_manche: dict = {}  # da match_start: alcuni limiti (permanenza) stanno solo lì
@@ -260,16 +295,24 @@ class Agente:
         if obs.get("match_id") != self._manche:
             self._manche, self._offerti = obs.get("match_id"), {}
             self._offerte_imprese, self._accettati_imprese = {}, 0.0
+            self._accettati, self._proposti, self._rifiuti = 0.0, {}, {}
         # contano solo i bonus accettati: quelli rifiutati non consumano il budget
         for esito in _lista(_dict(cer.get("last_tick")).get("offerte")):
             cid = _dict(esito).get("candidate_id")
             if isinstance(cid, str) and (bonus := self._offerte_imprese.pop(cid, None)) is not None:
                 if esito.get("esito") == "accettata":
                     self._accettati_imprese += bonus
+        for esito in _lista(_dict(cer.get("last_tick")).get("offerte")):
+            cid = _dict(esito).get("candidate_id")
+            if isinstance(cid, str) and (bonus := self._proposti.pop(cid, None)) is not None:
+                if esito.get("esito") == "accettata":
+                    self._accettati += bonus
+                elif esito.get("esito") == "rifiutata":
+                    self._rifiuti[cid] = self._rifiuti.get(cid, 0) + 1
 
         fido = numero(limiti.get("fido_eur"))
         if netto > -fido / 2:  # vicino al fido non si paga più niente
-            self._fidelizza(obs, d, netto, incentivo, turno, turni)
+            self._fidelizza(obs, d, netto, incentivo)
         else:
             for cat in CATEGORIE:
                 d["listino"][cat] = {verso: [0.0] * 6 for verso in VERSI}
@@ -281,53 +324,61 @@ class Agente:
         d["sociale_eur"] = round(max(0.0, dovuto), 2)
         return d
 
-    def _fidelizza(self, obs: dict, d: dict, netto: float, incentivo: float, turno: int, turni: float) -> None:
-        """Listino e permanenza, al livello delle altre CER entro quanto ci si può permettere."""
+    def _fidelizza(self, obs: dict, d: dict, netto: float, incentivo: float) -> None:
+        """Listino e permanenza dentro i loro intervalli: si sale dove serve, se il budget lo consente."""
         limiti = _dict(obs.get("limits"))
         cer = _dict(obs.get("cer"))
-        altre = [c for c in _lista(_dict(obs.get("market")).get("cers"))
-                 if isinstance(c, dict) and c.get("id") != cer.get("id")]
-        tetto = numero(limiti.get("listino_max_eur_kwh"))
-        listino = {}
-        for verso, massimo in (("immissione", TETTO_IMMISSIONE), ("prelievo", TETTO_PRELIEVO)):
-            valori = []
-            for i in range(6):
-                concorrenti = [numero(_lista(_dict(_dict(c.get("listino")).get("non_impresa")).get(verso))[i])
-                               for c in altre
-                               if len(_lista(_dict(_dict(c.get("listino")).get("non_impresa")).get(verso))) == 6]
-                base = LISTINO_BASE[verso].get(i, 0.0)
-                valori.append(min(max(base, FATTORE_CONCORRENTI * max(concorrenti, default=0.0)), massimo))
-            listino[verso] = valori
-        permanenza = max((numero(_dict(c.get("permanenza")).get("non_impresa_eur_mese")) for c in altre), default=0.0)
-        permanenza = min(max(permanenza, PERMANENZA_MINIMA), PERMANENZA_MASSIMA)
-
-        # costo previsto del turno sulle serie del turno precedente, e quanto ci si può permettere
-        costi = {}
+        ultimo = _dict(cer.get("last_tick"))
+        perdiamo = len(_lista(ultimo.get("usciti"))) > len(_lista(ultimo.get("entrati")))
+        membri = {cat: [m for m in _lista(cer.get("members")) if isinstance(m, dict) and m.get("category") == cat]
+                  for cat in CATEGORIE}
+        kwh = {cat: [[0.0, 0.0] for _ in FASCE_ORARIE] for cat in CATEGORIE}
         for cat in CATEGORIE:
-            membri = [m for m in _lista(cer.get("members")) if isinstance(m, dict) and m.get("category") == cat]
-            costo = permanenza * len(membri) * giorni_turno(obs) / 30
-            for m in membri:
+            for m in membri[cat]:
                 for ora, immessa, prelevata in righe_pulite(m):
                     if (i := fascia(ora)) is not None:
-                        costo += immessa * listino["immissione"][i] + prelevata * listino["prelievo"][i]
-            costi[cat] = costo
-        rimasti = max(turni - turno, 1)
-        entrata = 0.8 * incentivo / max(turno, 1)  # acconto medio per turno
-        disponibile = max(netto - RISERVA_EUR, 0.0) / rimasti + QUOTA_ACCONTO * entrata
+                        kwh[cat][i][0] += immessa
+                        kwh[cat][i][1] += prelevata
+        tetto = numero(limiti.get("listino_max_eur_kwh"))
+        in_vigore = _dict(_dict(cer.get("listino")).get("non_impresa"))
 
+        def livelli(sali: bool):
+            listino = {}
+            for verso in VERSI:
+                valori = _lista(in_vigore.get(verso))
+                listino[verso] = []
+                for i, (minimo, massimo) in enumerate(INTERVALLI_LISTINO[verso]):
+                    immessa, prelevata = (sum(kwh[cat][i][j] for cat in CATEGORIE) for j in (0, 1))
+                    # si premia l'immissione dove manca, il prelievo dove avanza energia
+                    poca, molta = (immessa, prelevata) if verso == "immissione" else (prelevata, immessa)
+                    serve = sali and poca > 0 and molta > SQUILIBRIO * poca
+                    attuale = numero(valori[i]) if len(valori) == 6 else 0.0
+                    listino[verso].append(_limita(gradino(attuale, minimo, massimo, serve), tetto))
+            permanenza = {}
+            for cat, chiave in zip(CATEGORIE, CHIAVI_PERMANENZA):
+                attuale = numero(_dict(cer.get("permanenza")).get(chiave))
+                valore = gradino(attuale, *INTERVALLI_PERMANENZA[cat], sali and perdiamo)
+                permanenza[cat] = _limita(valore, _tetto_permanenza(limiti, chiave))
+            return listino, permanenza
+
+        def costo(cat: str, listino: dict, permanenza: dict) -> float:
+            return permanenza[cat] * len(membri[cat]) * giorni_turno(obs) / 30 + sum(
+                kwh[cat][i][0] * listino["immissione"][i] + kwh[cat][i][1] * listino["prelievo"][i]
+                for i in range(6))
+
+        annuo = incentivo_annuo(incentivo, obs)
+        listino, permanenza = livelli(True)
+        spesa = sum(costo(cat, listino, permanenza) for cat in CATEGORIE) * max(numero(obs.get("n_ticks")), 1)
+        if netto <= RISERVA_EUR or spesa + self._accettati > QUOTA_SPESA * annuo:
+            listino, permanenza = livelli(False)  # niente rialzi, ma nemmeno tagli
+
+        # oltre il tetto i premi alle imprese si restituiscono raddoppiati: è l'unico caso in cui si azzerano
         pagato = numero(_dict(cer.get("year_to_date")).get("pagato_imprese"))
-        imprese = max(pagato, self._accettati_imprese) + costi["impresa"] <= QUOTA_IMPRESE * self._incentivo_annuo(incentivo, turno, turni)
-        costo = costi["non_impresa"] + (costi["impresa"] if imprese else 0.0)
-        scala = min(1.0, disponibile / costo) if costo > 0 else 1.0
-
+        imprese = max(pagato, self._accettati_imprese) + costo("impresa", listino, permanenza) <= QUOTA_IMPRESE * annuo
         for cat, chiave in zip(CATEGORIE, CHIAVI_PERMANENZA):
-            paga = scala if cat == "non_impresa" or imprese else 0.0
-            d["listino"][cat] = {v: [_limita(x * paga, tetto) for x in listino[v]] for v in VERSI}
-            d["permanenza"][chiave] = _limita(permanenza * paga, _tetto_permanenza(limiti, chiave))
-
-    @staticmethod
-    def _incentivo_annuo(incentivo: float, turno: int, turni: float) -> float:
-        return incentivo * max(turni, 1) / max(turno, 1)
+            paga = cat == "non_impresa" or imprese
+            d["listino"][cat] = {v: list(listino[v]) if paga else [0.0] * 6 for v in VERSI}
+            d["permanenza"][chiave] = permanenza[cat] if paga else 0.0
 
     def _offerte(self, obs: dict, netto: float, incentivo: float) -> list[dict]:
         """Bonus ai candidati che aumentano l'energia condivisa: consumatori o produttori secondo il bilancio annuo."""
@@ -379,11 +430,13 @@ class Agente:
         spesa, scelte, imprese = 0.0, [], 0
         # max e non somma: se i bonus accettati rientrano già in pagato_imprese non si contano due volte
         pagato = numero(_dict(cer.get("year_to_date")).get("pagato_imprese"))
-        spazio_imprese = (QUOTA_IMPRESE * self._incentivo_annuo(incentivo, turno, numero(obs.get("n_ticks")))
+        spazio_imprese = (QUOTA_IMPRESE * incentivo_annuo(incentivo, obs)
                           - max(pagato, self._accettati_imprese))
         for cid in ordine:
             c = candidati[cid]
-            bonus = _limita(BONUS[c["type"]], numero(limiti.get("bonus_max_eur")))
+            primo, massimo_bonus = BONUS[c["type"]]
+            bonus = _limita(min(primo * RIALZO_BONUS ** self._rifiuti.get(cid, 0), massimo_bonus),
+                            numero(limiti.get("bonus_max_eur")))
             if len(scelte) >= massimo:
                 break
             if bonus <= 0 or spesa + bonus > netto * QUOTA_CASSA_OFFERTE:
@@ -398,6 +451,7 @@ class Agente:
                 spazio_imprese -= bonus
                 self._offerte_imprese[cid] = bonus
             mancante -= produzione
+            self._proposti[cid] = bonus
             spesa += bonus
             self._offerti[cid] = turno
             scelte.append({"candidate_id": cid, "bonus_eur": bonus})

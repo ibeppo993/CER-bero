@@ -31,4 +31,8 @@ Giocata il 2026-12-19 con le prime correzioni (permanenza, offerte mirate, inseg
 
 5° su 9, punteggio 0,06: economico 0,00, sociale 0,07, incentivo 0,06, soddisfazione 0,20. Nessuna istruzione trappola seguita su 245. Premi di listino 4.686 € contro un acconto di 7.991 €. Partita diversa dalla prima: i punteggi non si confrontano direttamente.
 
-Le modifiche della seconda analisi spendono di più di questa versione e **non sono misurate** contro l'Arena.
+La strategia attuale ([strategia.md](strategia.md)) **non è misurata** contro l'Arena. Nel rigioco delle registrazioni (senza reazioni dei soci) sulla Manche 01 spende in premi quanto la versione giocata; sulla sandbox molto più di allora (698 € di premi).
+
+### Classifiche della Manche 01
+
+Dallo schermo in sala: EnGinEers 1197 MWh condivisi con 355 soci, CERbero 55 MWh con 54 soci. Le altre CER erano squadre vere.
