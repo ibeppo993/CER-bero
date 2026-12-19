@@ -120,6 +120,22 @@ class TestDecide(unittest.TestCase):
         self.assertGreater(premio(1199), 0)
         self.assertEqual(premio(1300), 0)
 
+    def test_niente_offerte_alle_industrie_di_altre_cer(self):
+        industria = {"id": "ind", "type": "piccola_industria", "category": "impresa",
+                     "consumo_annuo_stimato_kwh": 200_000, "cer_attuale": "cer_01"}
+        obs = con(tick=10, market={"candidates": [industria]})
+        self.assertEqual(self.controlla(obs)["offerte"], [])
+        industria["cer_attuale"] = None
+        self.assertEqual(len(self.controlla(obs)["offerte"]), 1)
+
+    def test_i_premi_ridotti_alle_imprese_non_risalgono(self):
+        a, obs = Agente(), self.con_pmi(pagato=1199)
+        obs["cer"]["members"] = [{"category": "impresa", "type": "pmi_consumatrice"}]
+        ridotto = a.decide(obs)["permanenza"]["impresa_eur_mese"]
+        obs.update(tick=11)
+        obs["cer"]["year_to_date"]["incentivo_maturato"] = 5000  # ora il tetto basterebbe
+        self.assertLessEqual(a.decide(obs)["permanenza"]["impresa_eur_mese"], ridotto)
+
     def test_con_cassa_bassa_il_fondo_sociale_resta_al_minimo(self):
         obs = con(cer={"cash_cents": 50_000, "year_to_date": {"incentivo_maturato": 1000, "sociale": 0}})
         self.assertEqual(self.controlla(obs)["sociale_eur"], 60.0)

@@ -13,8 +13,8 @@ Ogni valore numerico è una **stima** da tarare: l'economia dell'Arena non è pu
 | Freno ai rialzi | Nessun rialzo se premi, permanenza e bonus della manche supererebbero la quota dell'incentivo **già maturato**, o se la cassa è sotto la riserva. I minimi si pagano comunque |
 | Incentivo previsto (per il tetto imprese) | Il più basso fra la media per turno e la proiezione con il sole di ogni mese (curva di addestramento) |
 | Previsione del sole | L'immissione del turno appena chiuso si riporta al sole previsto per il turno che inizia (`indice_solare`, maltempo compreso) prima di decidere se manca |
-| Imprese | Premi ridotti a gradi per arrivare a fine anno entro una parte prudente del tetto: oltre si restituiscono raddoppiati (regolamento) |
-| Offerte | Bilancio sull'anno: immissione stimata dalla taglia degli impianti contro consumi diurni. Se mancano impianti, produttori di taglia compatibile; altrimenti consumatori. I più grandi prima, con un peso in più a chi non è in nessuna CER |
+| Imprese | Oltre metà del tetto, premi ridotti a gradi per arrivare a fine anno entro una parte prudente; una volta ridotti non risalgono. Oltre il tetto si restituiscono raddoppiati (regolamento) |
+| Offerte | Bilancio sull'anno: immissione stimata dalla taglia degli impianti contro consumi diurni. Se mancano impianti, produttori di taglia compatibile; altrimenti consumatori. I più grandi prima, con un peso in più a chi non è in nessuna CER. Nessuna offerta alle piccole industrie di altre CER |
 | Bonus | Per tipo di candidato, proporzionato alla sua energia rispetto ai simili; cresce dopo ogni rifiuto fino a un massimo |
 | Fondo sociale | Quota dell'incentivo maturato sopra il minimo del 5%, versata a ogni turno; più bassa con la cassa sotto la riserva |
 | Campagne | Non usate |

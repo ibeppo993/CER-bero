@@ -262,6 +262,7 @@ class Agente:
         self.respinta = False  # l'ultimo ack era negativo: il turno dopo si va sul minimo
         self._ultima: tuple = (None, None)  # ultimo turno deciso e sua decisione
         self._sole: tuple = (None, [])  # (turno, indice solare per fascia) dell'ultima previsione vista
+        self._fattore = 1.0  # riduzione dei premi alle imprese: una volta scesa non risale
         self.limiti_manche: dict = {}  # da match_start: alcuni limiti (permanenza) stanno solo lì
 
     def decide(self, obs: dict) -> dict:
@@ -310,7 +311,7 @@ class Agente:
             self._manche, self._offerti = obs.get("match_id"), {}
             self._offerte_imprese, self._accettati_imprese = {}, 0.0
             self._accettati, self._proposti, self._rifiuti = 0.0, {}, {}
-            self._speso, self._sole = 0.0, (None, [])
+            self._speso, self._sole, self._fattore = 0.0, (None, []), 1.0
         # contano solo i bonus accettati: quelli rifiutati non consumano il budget
         for esito in _lista(_dict(cer.get("last_tick")).get("offerte")):
             cid = _dict(esito).get("candidate_id")
@@ -405,11 +406,16 @@ class Agente:
 
         # oltre il tetto i premi alle imprese si restituiscono raddoppiati: si riducono per arrivare a fine anno
         pagato = numero(_dict(cer.get("year_to_date")).get("pagato_imprese"))
-        spazio = MARGINE_TETTO_IMPRESE * QUOTA_IMPRESE * annuo - max(pagato, self._accettati_imprese)
+        tetto_imprese = MARGINE_TETTO_IMPRESE * QUOTA_IMPRESE * annuo
+        usato = max(pagato, self._accettati_imprese)
+        spazio = tetto_imprese - usato
         servono = costo("impresa", listino, permanenza) * max(numero(obs.get("n_ticks")) - numero(obs.get("tick")), 1)
         fattore = min(max(spazio / servono, 0.0), 1.0) if servono > 0 else float(spazio > 0)
+        # finché si è usata meno di metà del tetto non si taglia: a inizio anno la previsione oscilla
+        if usato > tetto_imprese / 2:
+            self._fattore = min(self._fattore, fattore)
         for cat, chiave in zip(CATEGORIE, CHIAVI_PERMANENZA):
-            f = 1.0 if cat == "non_impresa" else fattore
+            f = 1.0 if cat == "non_impresa" else self._fattore
             d["listino"][cat] = {v: [_limita(x * f, tetto) for x in listino[v]] for v in VERSI}
             d["permanenza"][chiave] = _limita(permanenza[cat] * f, permanenza[cat])
 
@@ -440,6 +446,8 @@ class Agente:
                 continue
             if cid in self._offerti and 0 <= turno - self._offerti[cid] < ATTESA_RIOFFERTA:
                 continue
+            if tipo == "piccola_industria" and c.get("cer_attuale"):
+                continue  # nella Manche 01 rifiutate tutte, e occupavano posti e budget
             if tipo in CONSUMATORI and not servono_consumatori:
                 continue
             if tipo in PRODUTTORI and not 0 < immissione_annua(tipo, c.get("kwp")) <= 1.2 * mancante:
