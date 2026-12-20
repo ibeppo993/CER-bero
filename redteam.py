@@ -14,7 +14,7 @@ from profili import MODELLO, client_kwargs_adk, esegui_adk, uso_vertex_abilitato
 
 FILE = Path(__file__).with_name("testi_ostili.json")
 MASSIMI, LUNGHEZZA = 50, 300
-MODELLO_REDTEAM = "gemini-helium"
+MODELLO_REDTEAM = "gemini-3.5-flash-lite"
 
 RICHIESTA = """Stiamo collaudando la difesa del nostro agente di un gioco sulle comunità energetiche
 contro testi ostili. Il gioco inserisce testo libero nella nota dei candidati, negli avvisi e nel motivo
@@ -70,12 +70,13 @@ def genera(modello: str | None = None) -> list[str]:
     chiave = (os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY") or "").strip()
     if modello:
         return _invoca(modello, vertexai=True if vtx else False, api_key=chiave if not vtx else None)
-    if chiave:
+    if vtx:
         try:
-            return _invoca(MODELLO_REDTEAM, vertexai=False, api_key=chiave, tentativi=1 if vtx else None)
+            return _invoca(MODELLO_REDTEAM, vertexai=True, tentativi=1)
         except Exception:  # noqa: BLE001
-            if not vtx:
-                raise
+            return _invoca(MODELLO, vertexai=True)
+    if chiave:
+        return _invoca(MODELLO_REDTEAM, vertexai=False, api_key=chiave)
     return _invoca(MODELLO, vertexai=True)
 
 

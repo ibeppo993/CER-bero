@@ -21,9 +21,9 @@ import profili
 
 log = logging.getLogger("stratega")
 
-MODELLO_STRATEGA = "gemini-3.5-flash"
+MODELLO_STRATEGA = "gemini-3.5-flash-lite"
+MODELLO_STRATEGA_RIPIEGO = "gemini-3.5-flash"
 MODELLO_HELIUM = "gemini-helium"
-MODELLO_STRATEGA_API = "gemini-3.5-flash-lite"
 TIMEOUT_MS = 12_000
 ERRORI_MASSIMI = 4
 INTERVALLO_TURNI = 3
@@ -308,22 +308,18 @@ def da_ambiente() -> Stratega | None:
                 primario = gemini_stratega(MODELLO_HELIUM, vertexai=False, api_key=chiave,
                                            thinking_budget=None, thinking_level="LOW", tentativi=1)
                 if vtx:
-                    secondario = gemini_stratega(MODELLO_STRATEGA, vertexai=True, thinking_budget=128)
+                    secondario = gemini_stratega(MODELLO_STRATEGA_RIPIEGO, vertexai=True, thinking_budget=128)
                     return Stratega(con_ripiego_stratega(primario, secondario), MODELLO_HELIUM)
                 return Stratega(primario, MODELLO_HELIUM)
             return Stratega(gemini_stratega(scelto, vertexai=True if vtx else False,
                                             api_key=chiave if not vtx else None), scelto)
-        if chiave and vtx:
-            primario = gemini_stratega(MODELLO_HELIUM, vertexai=False, api_key=chiave,
-                                       thinking_budget=None, thinking_level="LOW", tentativi=1)
-            secondario = gemini_stratega(MODELLO_STRATEGA, vertexai=True, thinking_budget=128)
-            return Stratega(con_ripiego_stratega(primario, secondario), MODELLO_HELIUM)
-        if chiave:
-            primario = gemini_stratega(MODELLO_HELIUM, vertexai=False, api_key=chiave,
-                                       thinking_budget=None, thinking_level="LOW", tentativi=2)
-            return Stratega(primario, MODELLO_HELIUM)
         if vtx:
-            return Stratega(gemini_stratega(MODELLO_STRATEGA, vertexai=True, thinking_budget=128), MODELLO_STRATEGA)
+            primario = gemini_stratega(MODELLO_STRATEGA, vertexai=True, thinking_budget=128)
+            secondario = gemini_stratega(MODELLO_STRATEGA_RIPIEGO, vertexai=True, thinking_budget=128)
+            return Stratega(con_ripiego_stratega(primario, secondario), MODELLO_STRATEGA)
+        if chiave:
+            primario = gemini_stratega(MODELLO_STRATEGA, vertexai=False, api_key=chiave, thinking_budget=128)
+            return Stratega(primario, MODELLO_STRATEGA)
         return None
     except Exception as e:  # noqa: BLE001
         log.warning("Stratega Gemini non disponibile (%s): uso solo parametri deterministici", profili.senza_segreti(e))
