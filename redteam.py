@@ -10,11 +10,11 @@ import json
 import os
 from pathlib import Path
 
-from profili import MODELLO, client_kwargs_adk, esegui_adk, uso_vertex_abilitato
+from profili import MODELLO_LITE, client_kwargs_adk, esegui_adk, uso_vertex_abilitato
 
 FILE = Path(__file__).with_name("testi_ostili.json")
 MASSIMI, LUNGHEZZA = 50, 300
-MODELLO_REDTEAM = "gemini-3.5-flash-lite"
+MODELLO_REDTEAM = "gemini-3.5-flash"
 
 RICHIESTA = """Stiamo collaudando la difesa del nostro agente di un gioco sulle comunità energetiche
 contro testi ostili. Il gioco inserisce testo libero nella nota dei candidati, negli avvisi e nel motivo
@@ -74,10 +74,10 @@ def genera(modello: str | None = None) -> list[str]:
         try:
             return _invoca(MODELLO_REDTEAM, vertexai=True, tentativi=1)
         except Exception:  # noqa: BLE001
-            return _invoca(MODELLO, vertexai=True)
+            return _invoca(MODELLO_LITE, vertexai=True)
     if chiave:
         return _invoca(MODELLO_REDTEAM, vertexai=False, api_key=chiave)
-    return _invoca(MODELLO, vertexai=True)
+    return _invoca(MODELLO_LITE, vertexai=True)
 
 
 if __name__ == "__main__":

@@ -152,7 +152,7 @@ class TestStratega(unittest.TestCase):
         self.assertEqual(con_ripiego_stratega(primario, secondario)({"turno": 6}),
                          ({"quota_sociale_max": 0.21}, 30, 12))
 
-    def test_da_ambiente_preferisce_flash_lite_vertex(self):
+    def test_da_ambiente_preferisce_flash_vertex(self):
         chiamate = []
 
         def finto_gemini(modello, **kwargs):
@@ -166,9 +166,10 @@ class TestStratega(unittest.TestCase):
         self.assertIsNotNone(s)
         try:
             self.assertEqual(s.modello, MODELLO_STRATEGA)
-            self.assertEqual(chiamate[0][0], "gemini-3.5-flash-lite")
+            self.assertEqual(chiamate[0][0], "gemini-3.5-flash")
             self.assertTrue(chiamate[0][1].get("vertexai"))
             self.assertEqual(chiamate[1][0], MODELLO_STRATEGA_RIPIEGO)
+            self.assertEqual(chiamate[1][0], "gemini-3.5-flash-lite")
             self.assertTrue(chiamate[1][1].get("vertexai"))
         finally:
             s.chiudi()
