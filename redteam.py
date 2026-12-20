@@ -10,11 +10,11 @@ import json
 import os
 from pathlib import Path
 
-from profili import MODELLO_LITE, client_kwargs_adk, esegui_adk, uso_vertex_abilitato
+from profili import MODELLO, chiave_ai_studio, client_kwargs_adk, esegui_adk
 
 FILE = Path(__file__).with_name("testi_ostili.json")
 MASSIMI, LUNGHEZZA = 50, 300
-MODELLO_REDTEAM = "gemini-3.5-flash"
+MODELLO_REDTEAM = "gemini-helium"
 
 RICHIESTA = """Stiamo collaudando la difesa del nostro agente di un gioco sulle comunità energetiche
 contro testi ostili. Il gioco inserisce testo libero nella nota dei candidati, negli avvisi e nel motivo
@@ -45,9 +45,8 @@ def genera(modello: str | None = None) -> list[str]:
     class EsitoRedteam(BaseModel):
         testi: list[str]
 
-    def _invoca(nome_modello: str, *, vertexai: bool, api_key: str | None = None, tentativi: int | None = None):
-        ck = client_kwargs_adk(vertexai=vertexai, api_key=api_key)
-        gemini_kwargs = {"model": nome_modello, "client_kwargs": ck}
+    def _invoca(nome_modello: str, client_kwargs: dict, tentativi: int | None = None):
+        gemini_kwargs = {"model": nome_modello, "client_kwargs": client_kwargs}
         if tentativi is not None:
             gemini_kwargs["retry_options"] = types.HttpRetryOptions(attempts=tentativi)
 
@@ -66,18 +65,16 @@ def genera(modello: str | None = None) -> list[str]:
         dati = json.loads(testo or "{}")
         return pulisci(dati.get("testi", []) if isinstance(dati, dict) else [])
 
-    vtx = uso_vertex_abilitato()
-    chiave = (os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY") or "").strip()
-    if modello:
-        return _invoca(modello, vertexai=True if vtx else False, api_key=chiave if not vtx else None)
-    if vtx:
-        try:
-            return _invoca(MODELLO_REDTEAM, vertexai=True, tentativi=1)
-        except Exception:  # noqa: BLE001
-            return _invoca(MODELLO_LITE, vertexai=True)
-    if chiave:
-        return _invoca(MODELLO_REDTEAM, vertexai=False, api_key=chiave)
-    return _invoca(MODELLO_LITE, vertexai=True)
+    chiave = chiave_ai_studio()
+    if not chiave:
+        raise RuntimeError("nessuna chiave Google AI Studio configurata (GOOGLE_API_KEY / GEMINI_API_KEY)")
+    ck = client_kwargs_adk(api_key=chiave)
+    primario_mod = modello or MODELLO_REDTEAM
+    ripiego_mod = MODELLO if primario_mod != MODELLO else MODELLO_REDTEAM
+    try:
+        return _invoca(primario_mod, ck, tentativi=1)
+    except Exception:  # noqa: BLE001
+        return _invoca(ripiego_mod, ck)
 
 
 if __name__ == "__main__":

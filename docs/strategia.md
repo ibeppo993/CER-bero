@@ -17,8 +17,8 @@ Ogni valore numerico è una **stima** da tarare: l'economia dell'Arena non è pu
 | Bonus | Per tipo di candidato, cresce dopo ogni rifiuto fino a un massimo |
 | Fondo sociale | Dinamico: dal `10%` al `20%` dell'incentivo maturato al crescere della cassa netta sopra `2.500 €`, versato a ogni turno |
 | Campagne | Mirate per fase dell'anno e bilancio energetico (solo consumatori in surplus solare, prosumer/produttori se manca produzione; imprese solo se pagate), stop oltre l'85% dell'anno o sotto `1.500 €`, budget al `12%` sopra la riserva e puntata autoregolata su `last_tick.campagne` |
-| Profili (opzionale) | Orchestrati tramite Google ADK (`Agent` + `InMemoryRunner`): `gemini-decision-2` (adapter `BaseLlm`, 0 output token + difesa semantica anti-injection) con ripiego automatico su `gemini-3.5-flash-lite` Vertex AI (`thinking_budget=0`). Riordina i candidati solo *dentro* ciascun tipo di consumatore, senza cambiare spesa. Vedi `profili.py` |
-| Stratega (opzionale) | Supervisore asincrono Google ADK (`Agent` + `output_schema`) su soli KPI numerici (zero stringhe libere dell'Arena): `gemini-3.5-flash` su Vertex AI con ripiego automatico su `gemini-3.5-flash-lite` Vertex AI. Aggiorna ogni 3 turni poche quote dentro intervalli rigidi. Vedi `stratega.py` |
+| Profili (opzionale) | Su **Google AI Studio** (`vertexai=False`) tramite Google ADK (`Agent` + `InMemoryRunner`): `gemini-decision-2` primario (0 token in uscita + filtro semantico anti-injection) con ripiego automatico e circuit breaker su `gemini-3.5-flash-lite` (`thinking_level="MINIMAL"`). Riordina i candidati solo *dentro* ciascun tipo di consumatore, senza cambiare spesa. Vedi `profili.py` |
+| Stratega (opzionale) | Su **Google AI Studio** (`vertexai=False`) tramite Google ADK (`Agent` + `output_schema`) su soli KPI numerici (zero stringhe libere dell'Arena): `gemini-helium` primario (`thinking_level="LOW"`) con ripiego automatico e circuit breaker su `gemini-3.5-flash`. Aggiorna ogni 3 turni poche quote dentro intervalli rigidi. Vedi `stratega.py` |
 
 Protezioni:
 

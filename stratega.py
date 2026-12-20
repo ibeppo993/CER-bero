@@ -15,15 +15,15 @@ import math
 import os
 import threading
 from concurrent.futures import ThreadPoolExecutor
-from typing import Callable
+from typing import Any, Callable
 
 import profili
 
 log = logging.getLogger("stratega")
 
-MODELLO_STRATEGA = "gemini-3.5-flash"
-MODELLO_STRATEGA_RIPIEGO = "gemini-3.5-flash-lite"
 MODELLO_HELIUM = "gemini-helium"
+MODELLO_STRATEGA = "gemini-3.5-flash"  # ripiego su Google AI Studio
+ERRORI_CIRCUITO = 2
 TIMEOUT_MS = 12_000
 ERRORI_MASSIMI = 4
 INTERVALLO_TURNI = 3
@@ -164,7 +164,7 @@ def riassunto_numerico(obs: dict, speso_stimato: float = 0.0) -> dict:
 
 
 class Stratega:
-    def __init__(self, ottimizza: Ottimizzatore | None, modello: str = MODELLO_STRATEGA,
+    def __init__(self, ottimizza: Ottimizzatore | None, modello: str = MODELLO_HELIUM,
                  intervallo_turni: int = INTERVALLO_TURNI) -> None:
         self._ottimizza = ottimizza
         self.modello = modello
@@ -235,23 +235,40 @@ class Stratega:
         self._esecutore.shutdown(wait=False)
 
 
-def con_ripiego_stratega(primario: Ottimizzatore, secondario: Ottimizzatore) -> Ottimizzatore:
-    """Esegue ``primario`` e, in caso di errore (es. 503), ripiega su ``secondario``."""
+def con_ripiego_stratega(primario: Ottimizzatore, secondario: Ottimizzatore,
+                         errori_soglia: int = ERRORI_CIRCUITO) -> Ottimizzatore:
+    """Esegue ``primario`` con circuit breaker e ripiega su ``secondario``."""
+    blocco = threading.Lock()
+    stato = {"errori": 0, "aperto": False}
 
     def ottimizza(dati: dict) -> tuple[dict, int, int]:
-        try:
-            return primario(dati)
-        except Exception as e:  # noqa: BLE001
-            log.warning("stratega primario fallito (%s): uso il ripiego", profili.senza_segreti(e))
+        with blocco:
+            salta = stato["aperto"]
+        if salta:
             return secondario(dati)
+        try:
+            esito = primario(dati)
+        except Exception as e:  # noqa: BLE001
+            with blocco:
+                stato["errori"] += 1
+                if stato["errori"] >= errori_soglia:
+                    stato["aperto"] = True
+                    log.warning("stratega primario disabilitato dopo %d errori (%s): uso fisso il ripiego",
+                                stato["errori"], profili.senza_segreti(e))
+                else:
+                    log.warning("stratega primario fallito (%s): uso il ripiego", profili.senza_segreti(e))
+            return secondario(dati)
+        with blocco:
+            stato["errori"] = 0
+        return esito
 
     return ottimizza
 
 
-def gemini_stratega(modello: str, *, vertexai: bool, api_key: str | None = None,
-                    thinking_budget: int | None = 128, thinking_level: str | None = None,
+def gemini_stratega(modello: str, *, api_key: str | None = None,
+                    thinking_level: str | None = "LOW", thinking_budget: int | None = None,
                     tentativi: int | None = None) -> Ottimizzatore:
-    """Costruisce un ottimizzatore orchestrato tramite Google ADK (Vertex AI o Gemini API)."""
+    """Costruisce un ottimizzatore su Google AI Studio orchestrato tramite Google ADK."""
     from google.adk.agents import Agent
     from google.adk.models.google_llm import Gemini
     from google.genai import types
@@ -265,9 +282,9 @@ def gemini_stratega(modello: str, *, vertexai: bool, api_key: str | None = None,
         quota_cassa_offerte: float = Field(description="Frazione decimale tra 0.08 e 0.22, es. 0.14 per 14% (MAI 14.0)")
         rapporto_imprese_max: float = Field(description="Frazione decimale tra 0.40 e 0.90, es. 0.72 per 72%")
 
-    ck = profili.client_kwargs_adk(vertexai=vertexai, api_key=api_key)
+    ck = profili.client_kwargs_adk(api_key=api_key)
     config_kwargs: dict = {"temperature": 0.1}
-    if thinking_level is not None:
+    if thinking_level is not None and modello.startswith(("gemini-3", "gemini-4", "gemini-helium")):
         config_kwargs["thinking_config"] = types.ThinkingConfig(thinking_level=thinking_level)
     elif thinking_budget is not None:
         config_kwargs["thinking_config"] = types.ThinkingConfig(thinking_budget=thinking_budget)
@@ -296,31 +313,19 @@ def gemini_stratega(modello: str, *, vertexai: bool, api_key: str | None = None,
 
 
 def da_ambiente() -> Stratega | None:
-    """Si accende solo con credenziali Google e ARENA_STRATEGA != 0/false/no."""
+    """Si accende solo con chiave Google AI Studio e ARENA_STRATEGA != 0/false/no."""
     if os.environ.get("ARENA_STRATEGA", "1").strip().lower() in ("0", "false", "no"):
         return None
-    vtx = profili.uso_vertex_abilitato()
-    chiave = (os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY") or "").strip()
-    scelto = os.environ.get("ARENA_STRATEGY_MODEL", "").strip()
-    try:
-        if scelto:
-            if scelto == MODELLO_HELIUM and chiave:
-                primario = gemini_stratega(MODELLO_HELIUM, vertexai=False, api_key=chiave,
-                                           thinking_budget=None, thinking_level="LOW", tentativi=1)
-                if vtx:
-                    secondario = gemini_stratega(MODELLO_STRATEGA, vertexai=True, thinking_budget=128)
-                    return Stratega(con_ripiego_stratega(primario, secondario), MODELLO_HELIUM)
-                return Stratega(primario, MODELLO_HELIUM)
-            return Stratega(gemini_stratega(scelto, vertexai=True if vtx else False,
-                                            api_key=chiave if not vtx else None), scelto)
-        if vtx:
-            primario = gemini_stratega(MODELLO_STRATEGA, vertexai=True, thinking_budget=128)
-            secondario = gemini_stratega(MODELLO_STRATEGA_RIPIEGO, vertexai=True, thinking_budget=128)
-            return Stratega(con_ripiego_stratega(primario, secondario), MODELLO_STRATEGA)
-        if chiave:
-            primario = gemini_stratega(MODELLO_STRATEGA, vertexai=False, api_key=chiave, thinking_budget=128)
-            return Stratega(primario, MODELLO_STRATEGA)
+    chiave = profili.chiave_ai_studio()
+    if not chiave:
         return None
+    primario_mod = os.environ.get("ARENA_STRATEGY_MODEL", "").strip() or MODELLO_HELIUM
+    ripiego_mod = MODELLO_STRATEGA if primario_mod == MODELLO_HELIUM else MODELLO_HELIUM
+    try:
+        primario = gemini_stratega(primario_mod, api_key=chiave, thinking_level="LOW", tentativi=1)
+        secondario = gemini_stratega(ripiego_mod, api_key=chiave, thinking_level="LOW")
+        return Stratega(con_ripiego_stratega(primario, secondario), primario_mod)
     except Exception as e:  # noqa: BLE001
-        log.warning("Stratega Gemini non disponibile (%s): uso solo parametri deterministici", profili.senza_segreti(e))
+        log.warning("Stratega Google AI Studio non disponibile (%s): uso solo parametri deterministici",
+                    profili.senza_segreti(e))
         return None

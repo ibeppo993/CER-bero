@@ -10,11 +10,11 @@ import unittest
 from unittest import mock
 
 import httpx
-
 import profili
 import simulatore
 from agente import Agente
-from profili import SCONOSCIUTO, Profilatore, con_ripiego, decision2, esegui_adk, uso_vertex_abilitato
+from profili import (MODELLO_DECISION, MODELLO_LITE, SCONOSCIUTO, Profilatore, client_kwargs_adk,
+                     con_ripiego, da_ambiente, decision2, esegui_adk)
 from test_agente import OBS
 
 # find_spec solleva un errore se manca anche il pacchetto "google"
@@ -122,13 +122,34 @@ class TestProfili(unittest.TestCase):
         con = Agente(p).decide(obs)["offerte"]
         self.assertEqual((con[0]["candidate_id"], con[0]["bonus_eur"]), (a["id"], senza[0]["bonus_eur"]))
 
-    def test_uso_vertex_abilitato(self):
-        for falso in ("", "0", "false", "FALSE", "no"):
-            with mock.patch.dict(os.environ, {"GOOGLE_GENAI_USE_VERTEXAI": falso}, clear=False):
-                self.assertFalse(uso_vertex_abilitato(), falso)
-        for vero in ("1", "true", "TRUE", "yes"):
-            with mock.patch.dict(os.environ, {"GOOGLE_GENAI_USE_VERTEXAI": vero}, clear=False):
-                self.assertTrue(uso_vertex_abilitato(), vero)
+    def test_client_kwargs_adk_forza_ai_studio(self):
+        with mock.patch.dict(os.environ, {"GOOGLE_GENAI_USE_VERTEXAI": "1",
+                                          "GOOGLE_CLOUD_PROJECT": "proj-x",
+                                          "GOOGLE_API_KEY": "AQ.finta"}, clear=True):
+            self.assertEqual(client_kwargs_adk(), {"vertexai": False, "api_key": "AQ.finta"})
+            self.assertEqual(client_kwargs_adk(api_key="altra"), {"vertexai": False, "api_key": "altra"})
+
+    def test_da_ambiente_usa_decision2_e_ignora_vertex(self):
+        with mock.patch.dict(os.environ, {"GOOGLE_GENAI_USE_VERTEXAI": "1",
+                                          "GOOGLE_CLOUD_PROJECT": "proj-x"}, clear=True):
+            self.assertIsNone(da_ambiente())
+        if not _ADK_DISPONIBILE:
+            return
+        chiamate = []
+        with mock.patch.dict(os.environ, {"GOOGLE_API_KEY": "AQ.finta",
+                                          "GOOGLE_GENAI_USE_VERTEXAI": "1"}, clear=True), \
+                mock.patch.object(profili, "decision2", side_effect=lambda k: (chiamate.append(("decision2", k)), lambda n: ("giorno", 1, 0))[1]), \
+                mock.patch.object(profili, "gemini", side_effect=lambda m, **kw: (chiamate.append((m, kw)), lambda n: ("sera", 1, 1))[1]):
+            p = da_ambiente()
+        self.assertIsNotNone(p)
+        try:
+            self.assertEqual(p.modello, MODELLO_DECISION)
+            self.assertEqual(chiamate, [
+                ("decision2", "AQ.finta"),
+                (MODELLO_LITE, {"api_key": "AQ.finta"}),
+            ])
+        finally:
+            p.chiudi()
 
     @unittest.skipUnless(_ADK_DISPONIBILE, "google-adk non installato")
     def test_decision2_classifica_e_filtra_sospetta(self):
@@ -171,14 +192,22 @@ class TestProfili(unittest.TestCase):
         testo, in_t, out_t = esegui_adk(crea, "Casa abitata di giorno.", 5.0)
         self.assertEqual((json.loads(testo)["profilo"], in_t, out_t), ("giorno", 33, 7))
 
-    def test_con_ripiego_passa_al_secondario(self):
+    def test_con_ripiego_passa_al_secondario_e_apre_circuito(self):
+        chiamate = []
+
         def rotto(nota):
+            chiamate.append("primario")
             raise RuntimeError("429")
 
         def ok(nota):
+            chiamate.append("secondario")
             return ("sera", 20, 2)
 
-        self.assertEqual(con_ripiego(rotto, ok)("Rientra tardi."), ("sera", 20, 2))
+        clf = con_ripiego(rotto, ok, errori_soglia=2)
+        self.assertEqual(clf("Nota 1."), ("sera", 20, 2))
+        self.assertEqual(clf("Nota 2."), ("sera", 20, 2))
+        self.assertEqual(clf("Nota 3."), ("sera", 20, 2))
+        self.assertEqual(chiamate, ["primario", "secondario", "primario", "secondario", "secondario"])
 
     def test_profilo_riordina_anche_pmi_consumatrici_senza_cambiare_tipo(self):
         obs = copy.deepcopy(OBS)
@@ -203,10 +232,12 @@ class TestProfili(unittest.TestCase):
 class TestSegreti(unittest.TestCase):
     def test_gli_errori_non_mostrano_le_chiavi(self):
         with mock.patch.dict("os.environ", {"GOOGLE_APPLICATION_CREDENTIALS": "segreto-finto",
-                                            "GEMINI_API_KEY": "chiave-finta"}):
-            testo = profili.senza_segreti(OSError("segreto-finto e chiave-finta"))
+                                            "GEMINI_API_KEY": "chiave-finta",
+                                            "VERTEX_API_KEY": "vertex-finta"}):
+            testo = profili.senza_segreti(OSError("segreto-finto, chiave-finta e vertex-finta"))
         self.assertNotIn("segreto-finto", testo)
         self.assertNotIn("chiave-finta", testo)
+        self.assertNotIn("vertex-finta", testo)
 
 
 if __name__ == "__main__":

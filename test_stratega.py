@@ -12,8 +12,8 @@ import simulatore
 import stratega
 from agente import Agente
 from profili import esegui_adk
-from stratega import (DEFAULT_PARAMETRI, ERRORI_MASSIMI, LIMITI_PARAMETRI, MODELLO_STRATEGA,
-                      MODELLO_STRATEGA_RIPIEGO, Stratega, con_ripiego_stratega,
+from stratega import (DEFAULT_PARAMETRI, ERRORI_MASSIMI, LIMITI_PARAMETRI, MODELLO_HELIUM,
+                      MODELLO_STRATEGA, Stratega, con_ripiego_stratega,
                       da_ambiente, riassunto_numerico, sanifica_parametri)
 from test_agente import OBS
 
@@ -142,35 +142,45 @@ class TestStratega(unittest.TestCase):
         self.assertEqual(s.parametri(dict(OBS, tick=3))["quota_sociale_max"], 0.22)
         self.assertEqual(s.consumo(), (45, 9, 1))
 
-    def test_con_ripiego_stratega_passa_al_secondario(self):
+    def test_con_ripiego_stratega_passa_al_secondario_e_apre_circuito(self):
+        chiamate = []
+
         def primario(dati):
+            chiamate.append("primario")
             raise RuntimeError("503 UNAVAILABLE")
 
         def secondario(dati):
+            chiamate.append("secondario")
             return {"quota_sociale_max": 0.21}, 30, 12
 
-        self.assertEqual(con_ripiego_stratega(primario, secondario)({"turno": 6}),
-                         ({"quota_sociale_max": 0.21}, 30, 12))
+        fn = con_ripiego_stratega(primario, secondario, errori_soglia=2)
+        self.assertEqual(fn({"turno": 6}), ({"quota_sociale_max": 0.21}, 30, 12))
+        self.assertEqual(fn({"turno": 9}), ({"quota_sociale_max": 0.21}, 30, 12))
+        self.assertEqual(fn({"turno": 12}), ({"quota_sociale_max": 0.21}, 30, 12))
+        self.assertEqual(chiamate, ["primario", "secondario", "primario", "secondario", "secondario"])
 
-    def test_da_ambiente_preferisce_flash_vertex(self):
+    def test_da_ambiente_preferisce_helium_ai_studio(self):
+        with mock.patch.dict("os.environ", {"GOOGLE_GENAI_USE_VERTEXAI": "1",
+                                            "GOOGLE_CLOUD_PROJECT": "proj-x"}, clear=True):
+            self.assertIsNone(da_ambiente())
+
         chiamate = []
 
         def finto_gemini(modello, **kwargs):
             chiamate.append((modello, kwargs))
             return lambda dati: ({}, 0, 0)
 
-        env = {"GOOGLE_API_KEY": "k-finta", "GOOGLE_GENAI_USE_VERTEXAI": "1"}
-        with mock.patch.dict("os.environ", env, clear=True), \
+        with mock.patch.dict("os.environ", {"GOOGLE_API_KEY": "AQ.finta",
+                                            "GOOGLE_GENAI_USE_VERTEXAI": "1"}, clear=True), \
                 mock.patch.object(stratega, "gemini_stratega", side_effect=finto_gemini):
             s = da_ambiente()
         self.assertIsNotNone(s)
         try:
-            self.assertEqual(s.modello, MODELLO_STRATEGA)
-            self.assertEqual(chiamate[0][0], "gemini-3.5-flash")
-            self.assertTrue(chiamate[0][1].get("vertexai"))
-            self.assertEqual(chiamate[1][0], MODELLO_STRATEGA_RIPIEGO)
-            self.assertEqual(chiamate[1][0], "gemini-3.5-flash-lite")
-            self.assertTrue(chiamate[1][1].get("vertexai"))
+            self.assertEqual(s.modello, MODELLO_HELIUM)
+            self.assertEqual(chiamate, [
+                ("gemini-helium", {"api_key": "AQ.finta", "thinking_level": "LOW", "tentativi": 1}),
+                (MODELLO_STRATEGA, {"api_key": "AQ.finta", "thinking_level": "LOW"}),
+            ])
         finally:
             s.chiudi()
 

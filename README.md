@@ -41,7 +41,7 @@ uv run --no-project --with-requirements requirements.txt python agente.py
 
 ### Profili e stratega con Google ADK (opzionale)
 
-Tutte le integrazioni AI (`profili.py`, `stratega.py`, `redteam.py`) passano da **Google ADK** (`Agent` + `InMemoryRunner`). Si accendono da soli se trovano `GOOGLE_API_KEY`/`GEMINI_API_KEY` oppure `GOOGLE_GENAI_USE_VERTEXAI=1` con le variabili Vertex AI indicate in [docs/regolamento.md](docs/regolamento.md). Il modello dei profili si cambia con `ARENA_MODEL` (default `gemini-decision-2` via `BaseLlm` ADK su Decisions API con ripiego su `gemini-3.5-flash-lite` Vertex AI); il supervisore strategico asincrono usa `stratega.py` (default `gemini-3.5-flash` su Vertex AI con ripiego automatico su `gemini-3.5-flash-lite` Vertex AI, disattivabile con `ARENA_STRATEGA=0`, cambiabile con `ARENA_STRATEGY_MODEL`); `redteam.py` usa `gemini-3.5-flash` su Vertex AI con ripiego su `gemini-3.5-flash-lite` Vertex AI. Le chiavi stanno in `.env`, che va caricato con `--env-file .env`; il file JSON di un account di servizio va tenuto fuori dalla cartella del repo. Mai in Git.
+Tutte le integrazioni AI (`profili.py`, `stratega.py`, `redteam.py`) girano su **Google AI Studio** (`vertexai=False`, chiave `GOOGLE_API_KEY` o `GEMINI_API_KEY`) tramite **Google ADK** (`Agent` + `InMemoryRunner`). Il classificatore dei profili usa di default `gemini-decision-2` (0 token in uscita + filtro semantico anti-injection) con ripiego automatico e circuit breaker su `gemini-3.5-flash-lite` (cambiabile con `ARENA_MODEL`); `stratega.py` (disattivabile con `ARENA_STRATEGA=0`, cambiabile con `ARENA_STRATEGY_MODEL`) e `redteam.py` usano di default `gemini-helium` con ripiego su `gemini-3.5-flash`. Le chiavi stanno in `.env`, caricato con `--env-file .env`; mai in Git.
 
 Prima della gara, per vedere che il modello risponda: `python profili.py registrazioni/<data-ora>.jsonl` (con `google-adk` installato).
 
@@ -74,7 +74,7 @@ Scenari e limiti in [docs/simulatore.md](docs/simulatore.md).
 | Percorso | Contenuto |
 |---|---|
 | `agente.py` | Il nostro agente: strategia, controllo delle regole, registro |
-| `profili.py` | Profilo orario e filtro anti-injection sulle note dei candidati (`gemini-decision-2` + ripiego Vertex AI) |
+| `profili.py` | Profilo orario e filtro anti-injection sulle note dei candidati (`gemini-decision-2` + ripiego `gemini-3.5-flash-lite` su Google AI Studio) |
 | `stratega.py` | Supervisore strategico asincrono su soli KPI numerici con clamp rigidi |
 | `rigioca.py` | Confronto di spesa fra strategia attuale e partite registrate |
 | `redteam.py` | Testi ostili generati con Gemini per il simulatore |
