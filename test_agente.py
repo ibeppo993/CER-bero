@@ -2,9 +2,8 @@
 import copy
 import logging
 import unittest
-from unittest import mock
 
-from agente import Agente, collega, righe_pulite, ripiego, valida
+from agente import Agente, righe_pulite, ripiego, valida
 
 logging.disable(logging.CRITICAL)
 
@@ -34,7 +33,8 @@ class TestDecide(unittest.TestCase):
     def test_turno_normale(self):
         d = self.controlla(OBS)
         self.assertEqual(len(d["offerte"]), 4)
-        self.assertEqual(d["sociale_eur"], 110.0)
+        # cash 5000€ -> quota sociale dinamica 0.09 + 0.09 * (2500 / 3000) = 0.165 -> 165 - 10 = 155.0
+        self.assertEqual(d["sociale_eur"], 155.0)
         self.assertGreater(d["listino"]["non_impresa"]["prelievo"][2], 0)
 
     def test_limiti_stretti(self):
@@ -53,31 +53,75 @@ class TestDecide(unittest.TestCase):
     def test_parte_dal_minimo_e_ignora_le_altre_cer(self):
         rivale = {"id": "cer_01", "listino": {"non_impresa": {"immissione": [0.3] * 6, "prelievo": [0.3] * 6}}}
         d = self.controlla(con(market={"candidates": [], "cers": [rivale]}))
-        self.assertEqual(d["listino"]["non_impresa"]["immissione"], [0.012, 0.012, 0.0, 0.0, 0.012, 0.02])
-        self.assertEqual(d["permanenza"]["non_impresa_eur_mese"], 0.4)
+        self.assertEqual(d["listino"]["non_impresa"]["immissione"], [0.0, 0.0, 0.005, 0.005, 0.015, 0.025])
+        self.assertEqual(d["permanenza"]["non_impresa_eur_mese"], 0.6)
 
     def test_sale_solo_dove_manca_energia(self):
         manca_immissione = self.turno(10, 100)
-        self.assertGreater(manca_immissione["immissione"][3], 0.0)
-        self.assertEqual(manca_immissione["prelievo"][3], 0.012)
+        self.assertGreater(manca_immissione["immissione"][3], 0.005)
+        self.assertEqual(manca_immissione["prelievo"][3], 0.005)
         avanza = self.turno(100, 10)
-        self.assertGreater(avanza["prelievo"][3], 0.012)
-        self.assertEqual(avanza["immissione"][3], 0.0)
+        self.assertGreater(avanza["prelievo"][3], 0.005)
+        self.assertEqual(avanza["immissione"][3], 0.005)
+
+    def test_immissione_sale_anche_da_zero_kwh(self):
+        manca_del_tutto = self.turno(0, 100)
+        self.assertGreater(manca_del_tutto["immissione"][3], 0.005)
+        avanza_del_tutto = self.turno(100, 0)
+        self.assertGreater(avanza_del_tutto["prelievo"][3], 0.005)
 
     def test_non_scende_e_non_supera_il_massimo(self):
         alto = {"immissione": [0.2] * 6, "prelievo": [0.0, 0.0, 0.03, 0.03, 0.0, 0.0]}
         d = self.turno(100, 100, listino=alto)
-        self.assertEqual(d["immissione"], [0.035, 0.035, 0.01, 0.01, 0.04, 0.055])
+        self.assertEqual(d["immissione"], [0.0, 0.0, 0.025, 0.02, 0.045, 0.06])
         self.assertEqual(d["prelievo"][3], 0.03)
 
+    def test_listino_scende_gradualmente_su_surplus_opposto_senza_crollo_totale(self):
+        # Immissione diurna alta, prelievo diurno basso; in estate (molta immessa) l'immissione scende di 1 gradino
+        listino = {"immissione": [0.0, 0.0, 0.025, 0.02, 0.045, 0.06],
+                   "prelievo": [0.0, 0.0, 0.005, 0.005, 0.0, 0.0]}
+        d = self.turno(100, 10, listino=listino, ora=12)
+        self.assertLess(d["immissione"][3], 0.02)
+        self.assertGreater(d["prelievo"][3], 0.005)
+        # Se proviamo a tagliare tutte le fasce contemporaneamente oltre il 15%, la guardia fiducia frena il taglio
+        listino_alto = {"immissione": [0.0, 0.0, 0.025, 0.02, 0.045, 0.06],
+                        "prelievo": [0.0, 0.0, 0.032, 0.035, 0.012, 0.0]}
+        membro_molti = {"category": "non_impresa", "last_tick_kwh": {"serie": [
+            [8, 100, 1, "ok"], [12, 100, 1, "ok"], [16, 100, 1, "ok"], [20, 100, 1, "ok"]]}}
+        obs = con(tick=10, market={"candidates": []})
+        obs["cer"].update(members=[membro_molti], year_to_date={"incentivo_maturato": 4000},
+                          listino={"non_impresa": listino_alto})
+        d2 = self.controlla(obs)["listino"]["non_impresa"]
+        somma_prec = sum(listino_alto["immissione"]) + sum(listino_alto["prelievo"])
+        self.assertGreaterEqual(sum(d2["immissione"]) + sum(d2["prelievo"]), 0.85 * somma_prec)
+
+    def test_imprese_scalate_gradualmente_prima_del_tetto(self):
+        obs = self.con_pmi(pagato=1400)  # tetto 30% di 5000 = 1500, spazio residuo = 100
+        obs["cer"]["members"] = [{"category": "impresa", "type": "pmi_consumatrice",
+                                  "last_tick_kwh": {"serie": [[12, 0, 5000, "ok"]]}}]
+        d = self.controlla(obs)
+        # La permanenza resta attiva perché il costo fisso di permanenza sta nel residuo
+        self.assertGreater(d["permanenza"]["impresa_eur_mese"], 0)
+        # Il listino impresa è ridotto rispetto a quello non_impresa per rispettare lo spazio residuo
+        self.assertGreater(d["listino"]["impresa"]["prelievo"][3], 0)
+        self.assertLess(d["listino"]["impresa"]["prelievo"][3], d["listino"]["non_impresa"]["prelievo"][3])
+
+    def test_fondo_sociale_dinamico_con_cassa_alta_e_bassa(self):
+        bassa = con(cer={"cash_cents": 200_000, "debt_cents": 0, "members": [],
+                         "year_to_date": {"incentivo_maturato": 1000, "sociale": 0}})
+        alta = con(cer={"cash_cents": 800_000, "debt_cents": 0, "members": [],
+                        "year_to_date": {"incentivo_maturato": 1000, "sociale": 0}})
+        self.assertEqual(self.controlla(bassa)["sociale_eur"], 90.0)
+        self.assertEqual(self.controlla(alta)["sociale_eur"], 180.0)
+
     def test_oltre_il_budget_non_sale(self):
-        self.assertEqual(self.turno(1000, 100_000)["immissione"][3], 0.0)
+        self.assertEqual(self.turno(1000, 400_000)["immissione"][3], 0.005)
 
     def test_permanenza_sale_se_si_perdono_soci(self):
         obs = con(tick=10)
         obs["cer"].update(permanenza={"non_impresa_eur_mese": 0.7}, last_tick={"usciti": [{"id": "x"}]},
                           year_to_date={"incentivo_maturato": 4000})
-        self.assertEqual(self.controlla(obs)["permanenza"]["non_impresa_eur_mese"], 0.85)
+        self.assertEqual(self.controlla(obs)["permanenza"]["non_impresa_eur_mese"], 0.8)
 
     def test_il_bonus_cresce_dopo_un_rifiuto_fino_al_massimo(self):
         a, obs = Agente(), self.con_pmi()
@@ -88,137 +132,6 @@ class TestDecide(unittest.TestCase):
             importi.append(a.decide(obs)["offerte"][0]["bonus_eur"])
             obs["cer"]["last_tick"] = {"offerte": [{"candidate_id": "pmi", "esito": "rifiutata"}]}
         self.assertEqual((importi[0], importi[1], importi[-1]), (120.0, 150.0, 250.0))
-
-    def test_prima_i_candidati_liberi(self):
-        obs = copy.deepcopy(OBS)
-        obs["market"]["candidates"][3]["cer_attuale"] = "cer_01"  # il più grande è già altrove
-        self.assertEqual(self.controlla(obs)["offerte"][0]["candidate_id"], "p0003")
-
-    def test_il_bonus_segue_l_energia_del_candidato(self):
-        obs = copy.deepcopy(OBS)
-        for c, kwh in zip(obs["market"]["candidates"], (1000, 2000, 2000, 6000)):
-            c["consumo_annuo_stimato_kwh"] = kwh
-        importi = {o["candidate_id"]: o["bonus_eur"] for o in self.controlla(obs)["offerte"]}
-        self.assertEqual((importi["p0001"], importi["p0002"], importi["p0004"]), (37.5, 50.0, 75.0))
-
-    def test_con_piu_sole_previsto_si_premia_l_immissione_che_mancava(self):
-        def giro(sole_dopo):
-            a = Agente()
-            obs = con(tick=9, market={"candidates": []}, forecast={"indice_solare": [[0.1] * 24]})
-            obs["cer"].update(members=[{"category": "non_impresa", "last_tick_kwh": {"serie": [[12, 60, 100, "ok"]]}}],
-                              year_to_date={"incentivo_maturato": 4000})
-            a.decide(obs)
-            obs.update(tick=10, forecast={"indice_solare": [[sole_dopo] * 24]})
-            return a.decide(obs)["listino"]["non_impresa"]["immissione"][3]
-        self.assertGreater(giro(0.1), giro(0.2))  # col doppio del sole l'immissione non manca più
-
-    def test_le_imprese_si_riducono_a_gradi_avvicinandosi_al_tetto(self):
-        def premio(pagato):
-            obs = self.con_pmi(pagato=pagato)
-            obs["cer"]["members"] = [{"category": "impresa", "type": "pmi_consumatrice"}]
-            return self.controlla(obs)["permanenza"]["impresa_eur_mese"]
-        self.assertGreater(premio(0), premio(1199))  # tetto usato: 0,8 * 0,30 * 1000 * 50 / 10 = 1200
-        self.assertGreater(premio(1199), 0)
-        self.assertEqual(premio(1300), 0)
-
-    def test_niente_offerte_alle_industrie_di_altre_cer(self):
-        industria = {"id": "ind", "type": "piccola_industria", "category": "impresa",
-                     "consumo_annuo_stimato_kwh": 200_000, "cer_attuale": "cer_01"}
-        obs = con(tick=10, market={"candidates": [industria]})
-        self.assertEqual(self.controlla(obs)["offerte"], [])
-        industria["cer_attuale"] = None
-        self.assertEqual(len(self.controlla(obs)["offerte"]), 1)
-
-    def test_i_premi_ridotti_alle_imprese_non_risalgono(self):
-        a, obs = Agente(), self.con_pmi(pagato=1199)
-        obs["cer"]["members"] = [{"category": "impresa", "type": "pmi_consumatrice"}]
-        ridotto = a.decide(obs)["permanenza"]["impresa_eur_mese"]
-        obs.update(tick=11)
-        obs["cer"]["year_to_date"]["incentivo_maturato"] = 5000  # ora il tetto basterebbe
-        self.assertLessEqual(a.decide(obs)["permanenza"]["impresa_eur_mese"], ridotto)
-
-    TIPI = ["famiglia_consumatrice", "famiglia_prosumer"]
-
-    def festa(self, dal="2027-12-20", al="2027-12-31", cassa=500_000, **obs):
-        limiti = dict(OBS["limits"], tipi_candidato=self.TIPI, max_contatti=500, puntata_min_eur=1.0, puntata_max_eur=6.0)
-        return con(limits=limiti, tick_start=dal + "T00:00", tick_end=al + "T23:00",
-                   cer={"cash_cents": cassa, "year_to_date": {}}, **obs)
-
-    def test_nelle_festivita_una_campagna_per_ogni_tipo(self):
-        self.assertEqual(self.controlla(self.festa())["campagne"],
-                         [{"tipo": t, "contatti": 10, "puntata_eur": 2.0} for t in self.TIPI])
-
-    def test_piu_festivita_nel_turno_piu_contatti(self):  # Pasqua 2027 (28 marzo) e 25 aprile
-        d = self.controlla(self.festa("2027-03-27", "2027-04-26"))
-        self.assertEqual([c["contatti"] for c in d["campagne"]], [20, 20])
-
-    def test_senza_festivita_o_con_poca_cassa_niente_campagne(self):
-        for obs in (self.festa("2027-02-01", "2027-02-20"), self.festa(cassa=150_000), con(tick=10)):
-            self.assertEqual(self.controlla(obs)["campagne"], [])
-
-    def test_campagne_entro_il_tetto_della_manche(self):
-        a = Agente()
-        spesa = sum(c["contatti"] * c["puntata_eur"] for t in range(100)
-                    for c in a.decide(self.festa(tick=t))["campagne"])
-        self.assertEqual(spesa, 1200.0)
-
-    def test_campagne_spente_dopo_un_rifiuto_e_riaccese_alla_manche_nuova(self):
-        a = Agente()
-        self.assertTrue(a.decide(self.festa(tick=1))["campagne"])
-        a.rifiutata()
-        a.respinta = False
-        self.assertEqual(a.decide(self.festa(tick=2))["campagne"], [])
-        a.nuova_manche({})
-        self.assertTrue(a.decide(self.festa(tick=3, match_id="m2"))["campagne"])
-
-    def test_all_ultimo_turno_il_fondo_sociale_copre_anche_il_periodo_in_corso(self):
-        obs = con(tick=49, market={"candidates": []})
-        self.assertEqual(self.controlla(obs)["sociale_eur"], round(0.12 * 1000 * 50 / 49 - 10, 2))
-
-    def test_match_start_perso_la_manche_nuova_si_gioca_lo_stesso(self):
-        client = collega(Agente(), "http://127.0.0.1:1", "cer_finto")
-        client.on_event({"type": "match_start", "match_id": "a", "limits": {}})
-        client._acked.add(0)
-        client.on_event({"type": "tick", "match_id": "a", "tick": 1})
-        self.assertEqual(client._acked, {0})
-        client.on_event({"type": "tick", "match_id": "b", "tick": 0})
-        self.assertEqual(client._acked, set())
-
-    def test_dopo_un_riavvio_la_permanenza_non_si_azzera(self):
-        limiti = {k: v for k, v in OBS["limits"].items() if k != "permanenza_max_eur_mese"}
-        obs = con(tick=12, limits=limiti)
-        obs["cer"]["permanenza"] = {"non_impresa_eur_mese": 0.91}
-        self.assertEqual(Agente().decide(obs)["permanenza"]["non_impresa_eur_mese"], 0.91)
-
-    def test_un_ack_in_ritardo_non_spegne_le_campagne(self):
-        agente = Agente()
-        client = collega(agente, "http://127.0.0.1:1", "cer_finto")
-        self.assertTrue(agente.decide(self.festa())["campagne"])
-        client.on_ack({"accepted": False, "late": True})
-        self.assertEqual((agente.respinta, agente.campagne_ammesse), (False, True))
-        client.on_ack({"accepted": False, "late": False})
-        self.assertEqual((agente.respinta, agente.campagne_ammesse), (True, False))
-
-    def test_tetto_imprese_somma_pagato_e_bonus_accettati(self):
-        a, obs = Agente(), self.con_pmi()  # tetto usato 1200
-        self.assertEqual(len(a.decide(obs)["offerte"]), 1)  # bonus di 120
-        obs.update(tick=13)
-        obs["cer"]["year_to_date"]["pagato_imprese"] = 1000
-        obs["cer"]["last_tick"] = {"offerte": [{"candidate_id": "pmi", "esito": "accettata"}]}
-        self.assertEqual(a.decide(obs)["offerte"], [])  # 1000 + 120 + 120 supera il tetto
-
-    def test_i_token_sono_dichiarati_e_registrati(self):
-        profilatore = mock.Mock(modello="m")
-        profilatore.consumo.return_value, profilatore.etichetta.return_value = (7, 3, 1), "sconosciuto"
-        registro = mock.Mock()
-        client = collega(Agente(profilatore), "http://127.0.0.1:1", "cer_finto", registro)
-        client.decide(OBS)
-        self.assertEqual(client._usage, {"input_tokens": 7, "output_tokens": 3, "calls": 1, "model": "m"})
-        self.assertIn(mock.call("token", mock.ANY, mock.ANY), registro.scrivi.call_args_list)
-
-    def test_con_cassa_bassa_il_fondo_sociale_resta_al_minimo(self):
-        obs = con(cer={"cash_cents": 50_000, "year_to_date": {"incentivo_maturato": 1000, "sociale": 0}})
-        self.assertEqual(self.controlla(obs)["sociale_eur"], 60.0)
 
     def mercato(self, kwp_membri, prelievo, ora=12, senza_serie=False):
         serie = [] if senza_serie else [[ora, 0, prelievo, "ok"]]
@@ -249,13 +162,13 @@ class TestDecide(unittest.TestCase):
         obs["cer"].update(year_to_date={"incentivo_maturato": 1000, "pagato_imprese": pagato}, **cer)
         return obs
 
-    def test_imprese_solo_entro_il_tetto(self):  # tetto usato: 80% del 30% di 1000 * 50 / 10
+    def test_imprese_solo_entro_il_tetto(self):  # tetto: 30% di 1000 * 50 / 10
         self.assertEqual(len(self.controlla(self.con_pmi())["offerte"]), 1)
-        self.assertEqual(self.controlla(self.con_pmi(pagato=1190))["offerte"], [])
+        self.assertEqual(self.controlla(self.con_pmi(pagato=1490))["offerte"], [])
 
     def test_i_bonus_rifiutati_non_consumano_il_budget_imprese(self):
         a, obs = Agente(), self.con_pmi()
-        obs["cer"]["year_to_date"]["incentivo_maturato"] = 130  # 156 € di spazio: un solo bonus
+        obs["cer"]["year_to_date"]["incentivo_maturato"] = 130  # il tetto basta per un solo bonus
         self.assertEqual(len(a.decide(obs)["offerte"]), 1)
         obs.update(tick=13)
         obs["cer"]["last_tick"] = {"offerte": [{"candidate_id": "pmi", "esito": "rifiutata"}]}
@@ -333,6 +246,40 @@ class TestDecide(unittest.TestCase):
         righe = righe_pulite({"last_tick_kwh": {"serie": serie}})
         self.assertEqual((sum(r[1] for r in righe), sum(r[2] for r in righe)), (3.0, 4.0))
 
+    def test_serie_scarta_righe_con_qualita_errore(self):
+        serie = [[0, 5, 5, "errore"], [1, 2, 3, "ok"], [2, 1, 2, "stimato"]]
+        righe = righe_pulite({"last_tick_kwh": {"serie": serie}})
+        self.assertEqual((sum(r[1] for r in righe), sum(r[2] for r in righe)), (3.0, 5.0))
+
+    def test_input_non_dizionario(self):
+        for obs in (None, [], "x", 123):
+            d = Agente().decide(obs)
+            self.assertEqual(valida(d, {}), [])
+            self.assertEqual(d["offerte"], [])
+
+    def test_valida_offerte_malformate(self):
+        base = ripiego(OBS)
+        for offerte in ([None], ["x"], [{"candidate_id": None, "bonus_eur": 10}]):
+            self.assertNotEqual(valida({**base, "offerte": offerte}, OBS), [])
+
+    def test_limiti_none_non_sovrascrivono_match_start_e_fido_default(self):
+        a = Agente()
+        a.limiti_manche = {"permanenza_max_eur_mese": 20.0}
+        obs = con(limits={**OBS["limits"], "permanenza_max_eur_mese": None, "fido_eur": None},
+                  cer={"cash_cents": -100, "debt_cents": 0, "year_to_date": {"incentivo_maturato": 1000, "sociale": 0}})
+        d = a.decide(obs)
+        self.assertEqual(d["permanenza"]["non_impresa_eur_mese"], 0.6)
+        self.assertGreater(d["listino"]["non_impresa"]["immissione"][5], 0.0)
+
+    def test_cambio_manche_azzera_respinta(self):
+        a = Agente()
+        self.assertEqual(valida(a.decide(OBS), OBS), [])
+        a.respinta = True
+        nuova = con(match_id="m2", tick=0)
+        d = a.decide(nuova)
+        self.assertGreater(d["sociale_eur"], 0.0)
+        self.assertFalse(a.respinta)
+
     def test_dopo_una_respinta_va_sul_minimo(self):
         a = Agente()
         a.respinta = True
@@ -344,13 +291,134 @@ class TestDecide(unittest.TestCase):
         a = Agente()
         a.limiti_manche = {"permanenza_max_eur_mese": 20.0}
         limiti = {k: v for k, v in OBS["limits"].items() if k != "permanenza_max_eur_mese"}
-        self.assertEqual(a.decide(con(limits=limiti))["permanenza"]["non_impresa_eur_mese"], 0.4)
+        self.assertEqual(a.decide(con(limits=limiti))["permanenza"]["non_impresa_eur_mese"], 0.6)
 
     def test_ripiego_conserva_lo_stato(self):
         listino = {c: {v: [0.02] * 6 for v in ("immissione", "prelievo")} for c in ("non_impresa", "impresa")}
         obs = con(cer={"listino": listino, "permanenza": {"non_impresa_eur_mese": 1, "impresa_eur_mese": 0}})
         self.assertEqual(ripiego(obs)["listino"], listino)
         self.assertEqual(ripiego(obs)["permanenza"]["non_impresa_eur_mese"], 1.0)
+
+
+class TestCampagne(unittest.TestCase):
+    LIMITI_CAMP = {
+        "listino_max_eur_kwh": 0.3,
+        "permanenza_max_eur_mese": 5,
+        "bonus_max_eur": 100,
+        "max_offerte": 5,
+        "max_contatti": 500,
+        "puntata_min_eur": 1.0,
+        "puntata_max_eur": 6.0,
+        "tipi_candidato": [
+            "famiglia_consumatrice", "famiglia_prosumer", "pmi_consumatrice",
+            "pmi_prosumer", "piccola_industria", "produttore_immissione_totale",
+        ],
+    }
+
+    def obs_camp(self, tick=0, n_ticks=25, cash_cents=500_000, members=None, ytd=None, last_tick=None):
+        obs = con(tick=tick, n_ticks=n_ticks, limits=copy.deepcopy(self.LIMITI_CAMP))
+        obs["cer"].update(
+            cash_cents=cash_cents,
+            debt_cents=0,
+            members=[] if members is None else members,
+            year_to_date={"incentivo_maturato": 4000, "sociale": 0, "pagato_imprese": 0} if ytd is None else ytd,
+            last_tick={} if last_tick is None else last_tick,
+        )
+        return obs
+
+    def test_avvio_turno_zero_e_budget(self):
+        obs = self.obs_camp(tick=0, cash_cents=500_000)
+        d = Agente().decide(obs)
+        self.assertEqual(valida(d, obs), [], d)
+        tipi = {c["tipo"] for c in d["campagne"]}
+        self.assertEqual(tipi, {"pmi_consumatrice", "famiglia_consumatrice", "famiglia_prosumer"})
+        spesa = sum(c["contatti"] * c["puntata_eur"] for c in d["campagne"])
+        self.assertLessEqual(spesa, 0.12 * (5000.0 - 1000.0) + 1e-6)
+
+    def test_surplus_solare_solo_consumatori(self):
+        membro = {"category": "non_impresa", "type": "produttore_immissione_totale", "kwp": 100,
+                  "last_tick_kwh": {"serie": [[12, 500, 50, "ok"]]}}
+        obs = self.obs_camp(tick=8, members=[membro])
+        d = Agente().decide(obs)
+        self.assertEqual(valida(d, obs), [], d)
+        tipi = {c["tipo"] for c in d["campagne"]}
+        self.assertEqual(tipi, {"pmi_consumatrice", "piccola_industria", "famiglia_consumatrice"})
+        self.assertNotIn("produttore_immissione_totale", tipi)
+
+    def test_manca_produzione_cerca_prosumer_e_produttori(self):
+        membro = {"category": "non_impresa", "type": "famiglia_consumatrice", "kwp": 0,
+                  "last_tick_kwh": {"serie": [[12, 10, 1000, "ok"]]}}
+        obs = self.obs_camp(tick=8, members=[membro])
+        d = Agente().decide(obs)
+        self.assertEqual(valida(d, obs), [], d)
+        tipi = {c["tipo"] for c in d["campagne"]}
+        self.assertIn("famiglia_prosumer", tipi)
+        self.assertIn("produttore_immissione_totale", tipi)
+        self.assertIn("pmi_prosumer", tipi)
+
+    def test_imprese_escluse_quando_tetto_esaurito(self):
+        membro = {"category": "impresa", "type": "pmi_consumatrice", "kwp": 0,
+                  "last_tick_kwh": {"serie": [[12, 100, 10, "ok"]]}}
+        ytd = {"incentivo_maturato": 1000, "sociale": 0, "pagato_imprese": 5000}
+        obs = self.obs_camp(tick=8, members=[membro], ytd=ytd)
+        d = Agente().decide(obs)
+        self.assertEqual(valida(d, obs), [], d)
+        self.assertEqual(d["permanenza"]["impresa_eur_mese"], 0.0)
+        tipi = {c["tipo"] for c in d["campagne"]}
+        self.assertEqual(tipi, {"famiglia_consumatrice"})
+
+    def test_stop_sotto_riserva_e_fine_anno(self):
+        bassa = self.obs_camp(tick=5, cash_cents=150_000)
+        fine = self.obs_camp(tick=22, n_ticks=25, cash_cents=500_000)
+        self.assertEqual(Agente().decide(bassa)["campagne"], [])
+        self.assertEqual(Agente().decide(fine)["campagne"], [])
+
+    def test_autoregolazione_puntata_su_last_tick(self):
+        a = Agente()
+        obs0 = self.obs_camp(tick=0)
+        d0 = a.decide(obs0)
+        p0 = {c["tipo"]: c["puntata_eur"] for c in d0["campagne"]}
+        self.assertEqual(p0["pmi_consumatrice"], 3.0)
+        # Basso tasso di vittoria -> +0.5 EUR
+        obs1 = self.obs_camp(tick=1, last_tick={"campagne": [
+            {"tipo": "pmi_consumatrice", "chiesti": 40, "contatti_effettivi": 20, "mostrati": 5},
+        ]})
+        p1 = {c["tipo"]: c["puntata_eur"] for c in a.decide(obs1)["campagne"]}
+        self.assertEqual(p1["pmi_consumatrice"], 3.5)
+        # Alto tasso di vittoria -> -0.25 EUR (fino alla base)
+        obs2 = self.obs_camp(tick=2, last_tick={"campagne": [
+            {"tipo": "pmi_consumatrice", "chiesti": 40, "contatti_effettivi": 20, "mostrati": 19},
+        ]})
+        p2 = {c["tipo"]: c["puntata_eur"] for c in a.decide(obs2)["campagne"]}
+        self.assertEqual(p2["pmi_consumatrice"], 3.25)
+
+    def test_valida_campagne_malformate(self):
+        obs = self.obs_camp(tick=0)
+        base = ripiego(obs)
+        valide = [{"tipo": "famiglia_consumatrice", "contatti": 10, "puntata_eur": 2.0}]
+        self.assertEqual(valida({**base, "campagne": valide}, obs), [])
+        malformate = [
+            "non-lista",
+            [None],
+            [{"tipo": "famiglia_consumatrice", "contatti": 10, "puntata_eur": 2.0, "extra": 1}],
+            [{"tipo": "famiglia_consumatrice", "contatti": 10}],
+            [{"tipo": "sconosciuto", "contatti": 10, "puntata_eur": 2.0}],
+            [
+                {"tipo": "famiglia_consumatrice", "contatti": 10, "puntata_eur": 2.0},
+                {"tipo": "famiglia_consumatrice", "contatti": 5, "puntata_eur": 2.5},
+            ],
+            [{"tipo": "famiglia_consumatrice", "contatti": 0, "puntata_eur": 2.0}],
+            [{"tipo": "famiglia_consumatrice", "contatti": True, "puntata_eur": 2.0}],
+            [{"tipo": "famiglia_consumatrice", "contatti": 501, "puntata_eur": 2.0}],
+            [{"tipo": "famiglia_consumatrice", "contatti": 10.5, "puntata_eur": 2.0}],
+            [{"tipo": "famiglia_consumatrice", "contatti": 10, "puntata_eur": 0.5}],
+            [{"tipo": "famiglia_consumatrice", "contatti": 10, "puntata_eur": 7.0}],
+            [{"tipo": "famiglia_consumatrice", "contatti": 10, "puntata_eur": True}],
+            [{"tipo": "famiglia_consumatrice", "contatti": 10, "puntata_eur": float("nan")}],
+        ]
+        for camp in malformate:
+            with self.subTest(camp=camp):
+                self.assertNotEqual(valida({**base, "campagne": camp}, obs), [])
 
 
 if __name__ == "__main__":

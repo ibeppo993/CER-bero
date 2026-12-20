@@ -14,3 +14,6 @@
 | 2026-12-19 | Campagne a ogni festività, verso tutti i tipi | Scelta del team; il caso peggiore è limitato dal tetto | attiva |
 | 2026-12-19 | L'agente resta collegato fra le manche | L'SDK di default si spegne a fine manche | attiva |
 | 2026-12-19 | Gemini non decide in partita | Senza un modello delle reazioni dei soci non si può dimostrare che faccia meglio del codice | attiva |
+| 2026-12-19 | Listino ribilanciato per fascia (con guardia -15% sul totale); permanenza non decrescente; imprese scalate in continuo | Dai log: i tagli di permanenza fanno perdere `-0.10` di fiducia, mentre i ribilanciamenti stagionali del listino la preservano ed evitano sprechi | attiva |
+| 2026-12-19 | Fondo sociale dinamico (9%–18%) e priorità a candidati liberi/con batteria | Il sociale pesa il 25% e aumenta la reputazione verso i candidati liberi | attiva |
+| 2026-12-20 | Tutte le chiamate AI (`profili.py`, `stratega.py`, `redteam.py`) orchestrate tramite Google ADK (`Agent` + `InMemoryRunner`) | Uniformità con l'architettura richiesta dall'hackathon e riuso event loop/runner per thread; `gemini-decision-2` (ripiego `gemini-3.5-flash-lite` Vertex) per le note, `gemini-helium` (ripiego `gemini-3.5-flash` Vertex) per `stratega.py` e `redteam.py` | attiva |

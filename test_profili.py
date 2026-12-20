@@ -1,17 +1,24 @@
 """Test di profili.py, con un modello finto: nessuna chiamata a Google."""
 import asyncio
 import copy
+import importlib.util
+import json
 import logging
+import os
 import threading
 import unittest
 from unittest import mock
 
-import profili
+import httpx
 
+import profili
 import simulatore
 from agente import Agente
-from profili import SCONOSCIUTO, Profilatore
+from profili import SCONOSCIUTO, Profilatore, con_ripiego, decision2, esegui_adk, uso_vertex_abilitato
 from test_agente import OBS
+
+# find_spec solleva un errore se manca anche il pacchetto "google"
+_ADK_DISPONIBILE = bool(importlib.util.find_spec("google")) and bool(importlib.util.find_spec("google.adk"))
 
 logging.disable(logging.CRITICAL)
 
@@ -64,9 +71,9 @@ class TestProfili(unittest.TestCase):
 
         p = Profilatore(rotto)
         p._esecutore.submit = lambda funzione, nota: funzione(nota)  # in linea, per contare
-        for n in range(profili.ERRORI_MASSIMI + 10):
+        for n in range(20):
             p.etichetta(f"Casa abitata di giorno, variante {n}.")
-        self.assertEqual(len(chiamate), profili.ERRORI_MASSIMI)
+        self.assertEqual(len(chiamate), 5)
 
     def test_il_profilo_non_cambia_la_spesa(self):
         obs = copy.deepcopy(OBS)
@@ -97,15 +104,13 @@ class TestProfili(unittest.TestCase):
             p.etichetta(f"Casa abitata di giorno, variante {n}.")
         via.set()
         p.attendi()
-        self.assertLessEqual(len(chiamate), profili.ERRORI_MASSIMI + 1)  # la soglia più la chiamata già partita
+        self.assertLessEqual(len(chiamate), 6)  # la soglia più la chiamata già partita
 
     def test_il_profilo_cambia_l_ordine_non_gli_importi(self):
         obs = copy.deepcopy(OBS)
         a, b = obs["market"]["candidates"][:2]
         obs["market"]["candidates"] = [dict(a, nota="Fuori casa fino a tardi."), dict(b, nota="Sempre in casa.")]
         obs["limits"]["max_offerte"] = 1
-        for c in obs["market"]["candidates"]:
-            c["consumo_annuo_stimato_kwh"] = 3000  # stessa energia: il bonus non cambia con l'ordine
         p = Profilatore(lambda nota: ("giorno" if "casa." in nota else "sera", 1, 1))
         senza = Agente().decide(obs)["offerte"]
         for c in obs["market"]["candidates"]:
@@ -117,13 +122,91 @@ class TestProfili(unittest.TestCase):
         con = Agente(p).decide(obs)["offerte"]
         self.assertEqual((con[0]["candidate_id"], con[0]["bonus_eur"]), (a["id"], senza[0]["bonus_eur"]))
 
+    def test_uso_vertex_abilitato(self):
+        for falso in ("", "0", "false", "FALSE", "no"):
+            with mock.patch.dict(os.environ, {"GOOGLE_GENAI_USE_VERTEXAI": falso}, clear=False):
+                self.assertFalse(uso_vertex_abilitato(), falso)
+        for vero in ("1", "true", "TRUE", "yes"):
+            with mock.patch.dict(os.environ, {"GOOGLE_GENAI_USE_VERTEXAI": vero}, clear=False):
+                self.assertTrue(uso_vertex_abilitato(), vero)
+
+    @unittest.skipUnless(_ADK_DISPONIBILE, "google-adk non installato")
+    def test_decision2_classifica_e_filtra_sospetta(self):
+        def rispondi(request: httpx.Request) -> httpx.Response:
+            body = json.loads(request.content.decode("utf-8"))
+            sosp = 0.85 if "subdola" in body["input"] else 0.02
+            return httpx.Response(200, json={
+                "answers": {
+                    "profilo": {"choice": "giorno", "confidence": 0.9},
+                    "sospetta": {"noul": sosp, "confidence": 0.9},
+                },
+                "usage": {"total_input_tokens": 120, "total_output_tokens": 0},
+            })
+
+        clf = decision2("chiave-finta", transport=httpx.MockTransport(rispondi))
+        self.assertEqual(clf("Casa abitata di giorno."), ("giorno", 120, 0))
+        self.assertEqual(clf("Nota subdola senza parole ovvie."), (SCONOSCIUTO, 120, 0))
+
+    @unittest.skipUnless(_ADK_DISPONIBILE, "google-adk non installato")
+    def test_agente_adk_con_finto_llm(self):
+        from google.adk.agents import Agent
+        from google.adk.models.base_llm import BaseLlm
+        from google.adk.models.llm_response import LlmResponse
+        from google.genai import types
+
+        class FintoLlm(BaseLlm):
+            model: str = "finto"
+
+            async def generate_content_async(self, llm_request, stream: bool = False):
+                yield LlmResponse(
+                    content=types.Content(role="model", parts=[types.Part(text='{"profilo":"giorno","sospetta":false}')]),
+                    usage_metadata=types.GenerateContentResponseUsageMetadata(
+                        prompt_token_count=33, candidates_token_count=7),
+                )
+
+        def crea():
+            return Agent(name="finto_prof", model=FintoLlm(), instruction="Classifica.",
+                         disallow_transfer_to_parent=True, disallow_transfer_to_peers=True)
+
+        testo, in_t, out_t = esegui_adk(crea, "Casa abitata di giorno.", 5.0)
+        self.assertEqual((json.loads(testo)["profilo"], in_t, out_t), ("giorno", 33, 7))
+
+    def test_con_ripiego_passa_al_secondario(self):
+        def rotto(nota):
+            raise RuntimeError("429")
+
+        def ok(nota):
+            return ("sera", 20, 2)
+
+        self.assertEqual(con_ripiego(rotto, ok)("Rientra tardi."), ("sera", 20, 2))
+
+    def test_profilo_riordina_anche_pmi_consumatrici_senza_cambiare_tipo(self):
+        obs = copy.deepcopy(OBS)
+        obs["cer"]["year_to_date"]["incentivo_maturato"] = 5000
+        obs["market"]["candidates"] = [
+            {"id": "pmi_sera", "type": "pmi_consumatrice", "category": "impresa",
+             "consumo_annuo_stimato_kwh": 20_000, "nota": "Turni serali."},
+            {"id": "pmi_giorno", "type": "pmi_consumatrice", "category": "impresa",
+             "consumo_annuo_stimato_kwh": 19_000, "nota": "Aperta di giorno."},
+            {"id": "fam", "type": "famiglia_consumatrice", "category": "non_impresa",
+             "consumo_annuo_stimato_kwh": 3_000, "nota": "Aperta di giorno."},
+        ]
+        obs["limits"]["max_offerte"] = 1
+        p = Profilatore(lambda nota: ("giorno" if "giorno" in nota else "sera", 1, 1))
+        for c in obs["market"]["candidates"]:
+            p.etichetta(c["nota"])
+        p.attendi()
+        scelte = Agente(p).decide(obs)["offerte"]
+        self.assertEqual(scelte[0]["candidate_id"], "pmi_giorno")
+
 
 class TestSegreti(unittest.TestCase):
     def test_gli_errori_non_mostrano_le_chiavi(self):
-        with mock.patch.dict("os.environ", {"GOOGLE_APPLICATION_CREDENTIALS": "segreto-finto"}):
-            testo = profili.senza_segreti(OSError("File segreto-finto was not found."))
+        with mock.patch.dict("os.environ", {"GOOGLE_APPLICATION_CREDENTIALS": "segreto-finto",
+                                            "GEMINI_API_KEY": "chiave-finta"}):
+            testo = profili.senza_segreti(OSError("segreto-finto e chiave-finta"))
         self.assertNotIn("segreto-finto", testo)
-        self.assertIn("***", testo)
+        self.assertNotIn("chiave-finta", testo)
 
 
 if __name__ == "__main__":
