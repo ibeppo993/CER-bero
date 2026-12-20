@@ -31,21 +31,21 @@ INTERVALLO_TURNI = 3
 EVENTI_NOTI = frozenset({"maltempo_prolungato", "ondata_di_calore", "picco_prezzi", "guasto"})
 
 DEFAULT_PARAMETRI = {
-    "quota_sociale_min": 0.09,
-    "quota_sociale_max": 0.18,
-    "quota_spesa": 0.36,
+    "quota_sociale_min": 0.10,
+    "quota_sociale_max": 0.20,
+    "quota_spesa": 0.40,
     "quota_imprese": 0.30,
-    "quota_cassa_offerte": 0.10,
-    "rapporto_imprese_max": 0.85,
+    "quota_cassa_offerte": 0.14,
+    "rapporto_imprese_max": 0.72,
 }
 
 LIMITI_PARAMETRI = {
-    "quota_sociale_min": (0.07, 0.15),
-    "quota_sociale_max": (0.10, 0.25),
-    "quota_spesa": (0.28, 0.48),
-    "quota_imprese": (0.24, 0.38),
-    "quota_cassa_offerte": (0.05, 0.15),
-    "rapporto_imprese_max": (0.40, 1.00),
+    "quota_sociale_min": (0.07, 0.16),
+    "quota_sociale_max": (0.12, 0.28),
+    "quota_spesa": (0.30, 0.50),
+    "quota_imprese": (0.24, 0.36),
+    "quota_cassa_offerte": (0.08, 0.22),
+    "rapporto_imprese_max": (0.40, 0.90),
 }
 
 ISTRUZIONI = """Sei un consulente numerico per una Comunità Energetica Rinnovabile (CER).
@@ -258,12 +258,12 @@ def gemini_stratega(modello: str, *, vertexai: bool, api_key: str | None = None,
     from pydantic import BaseModel, Field
 
     class EsitoStratega(BaseModel):
-        quota_sociale_min: float = Field(description="Frazione decimale tra 0.07 e 0.15, es. 0.09 per 9% (MAI 9.0)")
-        quota_sociale_max: float = Field(description="Frazione decimale tra 0.10 e 0.25, es. 0.18 per 18% (MAI 18.0)")
-        quota_spesa: float = Field(description="Frazione decimale tra 0.28 e 0.48, es. 0.36 per 36% (MAI 36.0)")
-        quota_imprese: float = Field(description="Frazione decimale tra 0.24 e 0.38, es. 0.30 per 30% (MAI 30.0)")
-        quota_cassa_offerte: float = Field(description="Frazione decimale tra 0.05 e 0.15, es. 0.10 per 10% (MAI 10.0)")
-        rapporto_imprese_max: float = Field(description="Frazione decimale tra 0.40 e 1.00, es. 0.85 per 85%")
+        quota_sociale_min: float = Field(description="Frazione decimale tra 0.07 e 0.16, es. 0.10 per 10% (MAI 10.0)")
+        quota_sociale_max: float = Field(description="Frazione decimale tra 0.12 e 0.28, es. 0.20 per 20% (MAI 20.0)")
+        quota_spesa: float = Field(description="Frazione decimale tra 0.30 e 0.50, es. 0.40 per 40% (MAI 40.0)")
+        quota_imprese: float = Field(description="Frazione decimale tra 0.24 e 0.36, es. 0.30 per 30% (MAI 30.0)")
+        quota_cassa_offerte: float = Field(description="Frazione decimale tra 0.08 e 0.22, es. 0.14 per 14% (MAI 14.0)")
+        rapporto_imprese_max: float = Field(description="Frazione decimale tra 0.40 e 0.90, es. 0.72 per 72%")
 
     ck = profili.client_kwargs_adk(vertexai=vertexai, api_key=api_key)
     config_kwargs: dict = {"temperature": 0.1}

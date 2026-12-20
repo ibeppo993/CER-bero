@@ -38,31 +38,32 @@ RISERVA_EUR = 1000.0             # sotto questa cassa netta non si fanno offerte
 # listino per fascia (minimo, massimo) in €/kWh: parte dal minimo, sale su deficit e cala di un gradino su surplus opposto
 FASCE_ORARIE = ((0, 4), (4, 8), (8, 12), (12, 16), (16, 20), (20, 24))
 INTERVALLI_LISTINO = {
-    "immissione": ((0.0, 0.0), (0.0, 0.0), (0.005, 0.025), (0.005, 0.020), (0.015, 0.045), (0.025, 0.060)),
-    "prelievo": ((0.0, 0.0), (0.0, 0.0), (0.005, 0.032), (0.005, 0.035), (0.0, 0.012), (0.0, 0.0)),
+    "immissione": ((0.0, 0.0), (0.0, 0.0), (0.010, 0.046), (0.008, 0.038), (0.022, 0.070), (0.035, 0.095)),
+    "prelievo": ((0.0, 0.0), (0.0, 0.0), (0.005, 0.041), (0.005, 0.050), (0.0, 0.018), (0.0, 0.0)),
 }
-INTERVALLI_PERMANENZA = {"non_impresa": (0.6, 1.0), "impresa": (0.4, 0.5)}  # €/mese per membro
-GRADINI = 4                      # rialzi/ribassi per percorrere l'intervallo
+INTERVALLI_PERMANENZA = {"non_impresa": (0.8, 1.25), "impresa": (0.4, 0.64)}  # €/mese per membro
+GRADINI = 3                      # rialzi/ribassi per percorrere l'intervallo
 SQUILIBRIO = 1.2                 # oltre questo rapporto fra immessa e prelevata la fascia è sbilanciata
 SOGLIA_TAGLIO_LISTINO = 0.85     # la somma del listino non cala oltre il 15% in un turno (protezione fiducia)
-QUOTA_SPESA = 0.36               # oltre questa parte dell'incentivo maturato/atteso non si rialza
+QUOTA_SPESA = 0.40               # oltre questa parte dell'incentivo maturato/atteso non si rialza
 INCENTIVO_ATTESO = 8000.0        # € l'anno, finché non c'è incentivo maturato
 FIDO_DEFAULT_EUR = 7500.0        # fallback se limits.fido_eur è assente o null
-BONUS = {"famiglia_consumatrice": (50.0, 80.0), "famiglia_prosumer": (60.0, 80.0),  # € (primo, massimo)
-         "pmi_consumatrice": (120.0, 250.0), "pmi_prosumer": (100.0, 200.0),
-         "produttore_immissione_totale": (100.0, 150.0), "piccola_industria": (150.0, 300.0)}
+BONUS = {"famiglia_consumatrice": (60.0, 100.0), "famiglia_prosumer": (75.0, 120.0),  # € (primo, massimo)
+         "pmi_consumatrice": (120.0, 250.0), "pmi_prosumer": (120.0, 220.0),
+         "produttore_immissione_totale": (130.0, 220.0), "piccola_industria": (150.0, 300.0)}
 RIALZO_BONUS = 1.25              # dopo ogni rifiuto dello stesso candidato
-MAX_OFFERTE_TURNO = 10
-MAX_IMPRESE_TURNO = 6
-QUOTA_CASSA_OFFERTE = 0.10       # frazione della cassa netta impegnabile in un turno
-ATTESA_RIOFFERTA = 3             # turni prima di riproporre un bonus allo stesso candidato
+MAX_OFFERTE_TURNO = 12
+MAX_IMPRESE_TURNO = 8
+QUOTA_CASSA_OFFERTE = 0.14       # frazione della cassa netta impegnabile in un turno
+ATTESA_RIOFFERTA = 2             # turni prima di riproporre un bonus allo stesso candidato
+TASSO_ACCETTAZIONE_PRODUTTORI = 0.50  # peso per non saturare mancante su un solo produttore grande
 QUOTA_IMPRESE = 0.30             # premi e bonus alle imprese, sull'incentivo annuo previsto (tetto vero non noto)
 RAPPORTO_IMPRESE_MIN = 0.25      # scala minima continua sul listino imprese finché c'è spazio sul tetto
-RAPPORTO_IMPRESE_MAX = 0.85      # scala massima rispetto al listino famiglie
-QUOTA_SOCIALE = 0.09             # minimo base; il minimo legale è il 5%
-QUOTA_SOCIALE_MAX = 0.18         # target quando la cassa netta è comoda
+RAPPORTO_IMPRESE_MAX = 0.72      # scala massima rispetto al listino famiglie
+QUOTA_SOCIALE = 0.10             # minimo base; il minimo legale è il 5%
+QUOTA_SOCIALE_MAX = 0.20         # target quando la cassa netta è comoda
 RISERVA_SOCIALE_EUR = 2500.0     # oltre questa cassa netta la quota sociale cresce verso QUOTA_SOCIALE_MAX
-FASCIA_SOCIALE_EUR = 3000.0      # ampiezza della rampa da QUOTA_SOCIALE a QUOTA_SOCIALE_MAX
+FASCIA_SOCIALE_EUR = 4000.0      # ampiezza della rampa da QUOTA_SOCIALE a QUOTA_SOCIALE_MAX
 FINE_OFFERTE = 0.85              # niente offerte nell'ultima parte dell'anno
 RISERVA_CAMPAGNE_EUR = 1500.0    # sotto questa cassa netta non si fanno campagne
 QUOTA_CASSA_CAMPAGNE = 0.12      # frazione della cassa sopra RISERVA_EUR impegnabile in campagne
@@ -602,7 +603,7 @@ class Agente:
                 imprese += 1
                 spazio_imprese -= bonus
                 self._offerte_imprese[cid] = bonus
-            mancante -= produzione
+            mancante -= produzione * TASSO_ACCETTAZIONE_PRODUTTORI
             self._proposti[cid] = bonus
             spesa += bonus
             self._offerti[cid] = turno
